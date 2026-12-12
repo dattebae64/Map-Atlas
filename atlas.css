@@ -58,3 +58,5 @@
 #cp-atlas .cp-check .cp-privacy {color:var(--muted);font-size:13px}
 #cp-atlas .cp-check .cp-variants {margin:12px 0 0}
 #cp-atlas .cp-bar > button {margin-left:auto}
+#cp-atlas main label:has(select) {display:block;margin:10px 0;color:var(--gold)}
+#cp-atlas main select {max-width:100%;padding:4px 8px;color:#eee9df;background:#303639;border:1px solid #545b5e;border-radius:4px}

@@ -1,4 +1,4 @@
-import {ID,bg,sceneData,matchImport,originalLevel} from "./data.mjs";
+import {ID,bg,baseChoices,withBase,sceneData,matchImport,originalLevel} from "./data.mjs";
 import {prepareFaScene,faAsset} from "./fa.mjs";
 import {faTargets,linkFaScene} from "./fa-links.mjs";
 import {bounded,label,mediaReferences,mediaProbe} from "./diagnostic-media.mjs";
@@ -20,6 +20,41 @@ function reason(e) {
   if(e?.message?.includes("Размер изображения")) return "size_mismatch";
   return "read_failed";
 }
+function mediaDetails(result) {
+  const {httpStatus,mediaCode,headWarning,matches,matchedFile}=result;
+  return {httpStatus,mediaCode,headWarning,matches,matchedFile};
+}
+function modelCheck(data,Scene) {
+  const model=new Scene(structuredClone(data),{strict:true,temporary:true});
+  return !model.invalid && model.validate?.({strict:true})!==false;
+}
+// When Foundry omits the field, try removing one embedded collection at a time
+// from a temporary copy. This is a diagnostic hint, never a repair.
+function validationHints(data,Scene) {
+  const hints=[];
+  for(const key of collections) {
+    if(key==="levels" || !data[key]?.length) continue;
+    try {
+      if(modelCheck({...data,[key]:[]},Scene)) hints.push(key);
+    } catch { /* Still invalid without this collection. */ }
+  }
+  return hints;
+}
+function relatedBackgrounds(rows) {
+  const good=new Map();
+  const key=row=>row.sourceId+"|"+row.background.replace(/\.[^.]+$/,"");
+  for(const row of rows) {
+    if(row.sourceId && row.mediaSize && row.background && !row.base)
+      good.set(key(row),row);
+  }
+  for(const row of rows) {
+    if(!row.sourceId || !row.background || row.base) continue;
+    const failure=row.issues.find(i=>i.stage==="background" && i.severity==="error");
+    const other=good.get(key(row));
+    if(failure && other && other.pack!==row.pack)
+      failure.alsoFound={pack:other.pack,file:other.background};
+  }
+}
 function validate(data,Scene,issue) {
   if(!(data.width>0 && data.height>0)) issue("error","invalid_dimensions");
   if(Math.max(data.width,data.height)>16384) issue("warning","large_texture");
@@ -40,18 +75,20 @@ function validate(data,Scene,issue) {
   // Synchronous, isolated model validation only. Never call create/update or run actions.
   if(typeof Scene==="function") {
     try {
-      const model=new Scene(structuredClone(data),{strict:true,temporary:true});
-      if(model.invalid || model.validate?.({strict:true})===false) issue("error","foundry_invalid");
+      if(!modelCheck(data,Scene)) issue("error","foundry_invalid");
     } catch(e) {
       const fields=Object.keys(e?.failure?.fields??{}).filter(k=>/^[a-zA-Z]+$/.test(k)).slice(0,12);
       const kind=shortId(e?.name);
-      issue("error","foundry_validation",{kind,fields});
+      const validWithout=fields.length ? undefined : validationHints(data,Scene);
+      issue("error","foundry_validation",{kind,fields,validWithout});
     }
   }
 }
 
 export async function diagnose(ctx) {
-  const {packs,signal,progress,deep,world,Scene}=ctx;
+  const {signal,progress,deep,world,Scene,retry}=ctx;
+  const packs=retry ? ctx.packs.filter(p=>retry.has(p)) : ctx.packs;
+  let remaining=retry ? [...retry.values()].reduce((n,keys)=>n+keys.size,0) : 0;
   const targets=faTargets(world);
   const probe=ctx.probe ?? mediaProbe(ctx);
   const summary={packs:packs.length,finishedPacks:0,packErrors:0,scenes:0,ok:0,warnings:0,errors:0,media:0};
@@ -71,6 +108,9 @@ export async function diagnose(ctx) {
     const row={pack:label(pack.title),packId:shortId(pack.manifest?.id??pack.snowyModule),
       name:label(variant.name),sourceId:shortId(variant.id??variant.scene?._id),
       issues:[],media:0};
+    const key=JSON.stringify([variant.id??variant.scene?._id,variant.name,variant.path]);
+    if(retry && !retry.get(pack).has(key)) return;
+    if(retry) remaining--;
     let failed=false;
     function issue(severity,code,details={}) {
       if(severity==="error") failed=true;
@@ -113,11 +153,12 @@ export async function diagnose(ctx) {
           const scene=await bounded(()=>ctx.snowy(raw,pack),signal,60000);
           v={scene,name:raw.name,path:bg(scene),exact:true};
         }
-        if(group) {
+        stage="match";
+        if(group && v.path) {
           const match=matchImport(world,v,group.options,pack,group.originalRoot);
           if(match?.conflict) issue("warning","duplicate_import");
           existing=match?.scene;
-        } else {
+        } else if(!group) {
           const matches=world.filter(doc=>doc.flags?.[ID]?.pack===pack.root && doc.flags[ID].sourceId===variant.id);
           if(matches.length>1) issue("warning","duplicate_import");
           else existing=matches[0];
@@ -129,15 +170,15 @@ export async function diagnose(ctx) {
             if(level.background.src!==v.path) issue("warning","world_path_outdated");
           } catch {issue("warning","world_background_changed");}
         }
+        stage="background";
         primary=v.path;
         const size={width:v.scene.width,height:v.scene.height};
         if(!primary) issue("error","no_background");
         else {
-          stage="background";
           row.background=label(primary);
           const result=await probe(primary);
           row.media++;
-          if(result.error || result.warning) issue(result.error?"error":"warning",result.error??result.warning,{field:"background",file:row.background});
+          if(result.error || result.warning) issue(result.error?"error":"warning",result.error??result.warning,{field:"background",file:row.background,...mediaDetails(result)});
           if(result.width) {
             size.width=result.width;
             size.height=result.height;
@@ -148,9 +189,23 @@ export async function diagnose(ctx) {
           }
         }
         stage="prepare";
+        if(v.bases && row.mediaSize) {
+          const {selected,candidates}=baseChoices(v,size);
+          row.compatibleBases=candidates.length;
+          if(selected) {
+            v=withBase(v,selected);
+            row.base={name:label(selected.name),sourceId:shortId(selected._id),size:[selected.width,selected.height]};
+          } else {
+            row.backgroundOnly=true;
+            issue("warning",candidates.length ? "background_only" : "size_mismatch",{
+              baseSizes:[...new Set(v.bases.filter(s=>Number.isFinite(s.width) && Number.isFinite(s.height)).map(s=>s.width+"×"+s.height))].slice(0,12)
+            });
+          }
+        }
         data=sceneData(v,pack,size);
         if(pack.snowyModule || pack.scene) data.name=v.scene.name;
-        if(!v.exact) issue("warning","borrowed_settings");
+        if(!v.exact && !v.imageOnly) issue("warning","borrowed_settings");
+        if(v.bases && row.dimensionsUnchecked && !deep) issue("warning","base_unchecked");
       }
       row.imported=!!existing;
       if(existing?.invalid) issue("error","invalid_world_document");
@@ -167,18 +222,20 @@ export async function diagnose(ctx) {
         await tick(row.name);
         const result=await probe(path);
         row.media++;
+        if(path.includes("*") && result.matches) (row.audioMasks??=[]).push({file:label(path),matches:result.matches});
         if(result.error || result.warning) {
           const code=result.error??result.warning;
           const file=code==="external_media" ? undefined : label(path);
-          issue(result.error && field!=="preview"?"error":"warning",code,{field:field.slice(0,120),file});
+          issue(result.error && field!=="preview"?"error":"warning",code,{field:field.slice(0,120),file,...mediaDetails(result)});
         }
       }
     } catch(e) {
       signal.throwIfAborted();
-      issue("error",e?.message==="ID"?"id_mismatch":reason(e),{stage});
+      issue("error",e?.message==="ID"?"id_mismatch":reason(e),{stage,kind:shortId(e?.name)});
     }
     signal.throwIfAborted();
     row.status=failed?"errors":row.issues.length?"warnings":"ok";
+    if(failed) ctx.onFailure?.(pack,key);
     summary[row.status]++;
     summary.scenes++;
     summary.media+=row.media;
@@ -209,6 +266,13 @@ export async function diagnose(ctx) {
   }
   report.finished=new Date().toISOString();
   report.cancelled=signal.aborted;
-  report.complete=!report.cancelled && !summary.packErrors && !ctx.scanErrors.length && summary.scenes>0;
+  if(report.author==="Czepeku" && deep) relatedBackgrounds(report.scenes);
+  const completed=!report.cancelled && !summary.packErrors && !ctx.scanErrors.length && summary.scenes>0;
+  report.complete=!retry && completed;
+  if(retry) {
+    report.scope="retry";
+    report.unmatched=remaining;
+    report.selectionComplete=completed && remaining===0;
+  }
   return report;
 }

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {bg,matchImport,originalLevel,repairImport,sceneData,variants,unpack,normalizeWalls} from "../data.mjs";
+import {baseChoices,withBase,bg,matchImport,originalLevel,repairImport,sceneData,variants,unpack,normalizeWalls} from "../data.mjs";
 import {authors,snowySections} from "../catalog.mjs";
 import {snowyMedia} from "../snowy-media.mjs";
 import {reconcileMedia,pathKey} from "../media-paths.mjs";
@@ -101,4 +101,18 @@ test("Snowy: retry a failed directory and use indexed media",async()=>{
   await assert.rejects(resolve(scene,row),/access denied/);
   found=true;
   assert.equal(bg(await resolve(scene,row)),row.root+"/maps/Day.webp");
+});
+
+test("mixed packs preserve roof and floor labels and reject arbitrary equal-size defaults",()=>{
+  const make=(key,width=100)=>({...scene,name:key,width,height:100,background:{src:root+"/"+key+".webp"}});
+  const warehouse=make("Warehouse_Original_Day");
+  const brothel=make("Brothel_Original_Rain"),roof=make("Brothel_Original_Roof_Snow");
+  const extra=(key,more=[])=>variants([warehouse,brothel,roof,...more],[root+"/"+key+".webp"],"City").find(v=>v.bases);
+  const size={width:100,height:100};
+  assert.equal(baseChoices(extra("Brothel_Original_Roof_Night"),size).selected,roof);
+  assert.equal(baseChoices(extra("Brothel_Original_Snow"),size).selected,brothel);
+  assert.equal(baseChoices(extra("Brothel_Original_Snow",[make("Brothel_Original_Night")]),size).selected,null);
+  assert.equal(baseChoices(extra("GL_Rift_Planar_B4",[make("GL_Rift_Observatory")]),size).selected,null);
+  assert.equal(baseChoices(extra("Warehouse_Night"),{width:50,height:100}).candidates.length,0);
+  assert.throws(()=>sceneData(withBase(extra("Warehouse_Night"),warehouse),pack,{width:50,height:100}),/Размер/);
 });

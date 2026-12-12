@@ -62,7 +62,7 @@ async function decode(url,path,signal) {
     el.preload="auto";
     await new Promise((resolve,reject)=>{
       el.onloadeddata=resolve;
-      el.onerror=reject;
+      el.onerror=()=>reject(el.error ?? Error());
       signal.addEventListener("abort",reject,{once:true});
       el.src=url;
     });
@@ -76,45 +76,76 @@ async function decode(url,path,signal) {
 
 export function mediaProbe({deep,browse,route,signal}) {
   const dirs=new Map(),results=new Map();
+  async function listing(dir) {
+    if(!dirs.has(dir)) {
+      try {
+        const {files}=await bounded(()=>browse(dir),signal,12000);
+        dirs.set(dir,new Map(files.map(file=>[pathKey(file),file])));
+      } catch {signal.throwIfAborted(); dirs.set(dir,null);}
+    }
+    return dirs.get(dir);
+  }
+  async function head(url) {
+    try {
+      return await bounded(async s=>{
+        const response=await fetch(url,{method:"HEAD",signal:s,cache:"no-store",redirect:"error"});
+        const httpStatus=response.status;
+        if([405,501].includes(httpStatus)) return {warning:"head_unsupported",httpStatus};
+        if(!response.ok) return {error:"http_"+httpStatus,httpStatus};
+        if(response.headers.get("content-type")?.includes("text/html")) return {error:"unexpected_html",httpStatus};
+        if(response.headers.get("content-length")==="0") return {error:"empty_file",httpStatus};
+        return {httpStatus};
+      },signal,12000);
+    } catch(e) {
+      signal.throwIfAborted();
+      return {warning:e.name==="TimeoutError" ? "media_timeout" : "media_unverified"};
+    }
+  }
   async function check(path) {
     const url=new URL(route(path),location.href);
     if(url.origin!==location.origin) return {warning:"external_media"};
     if(!deep) {
-      const dir=path.slice(0,path.lastIndexOf("/"));
-      if(!dirs.has(dir)) {
-        try {
-          const listing=await bounded(()=>browse(dir),signal,12000);
-          dirs.set(dir,new Set(listing.files.map(pathKey)));
-        } catch {signal.throwIfAborted(); dirs.set(dir,null);}
-      }
-      const files=dirs.get(dir);
-      if(files?.has(pathKey(path))) return {};
-      // FilePicker can hide some extensions. Confirm misses with a read-only request.
-      try {
-        return await bounded(async s=>{
-          const response=await fetch(url,{method:"HEAD",signal:s,cache:"no-store",redirect:"error"});
-          if(response.status===405 || response.status===501) return {warning:"head_unsupported"};
-          if(!response.ok) return {error:"http_"+response.status};
-          if(response.headers.get("content-type")?.includes("text/html")) return {error:"unexpected_html"};
-          if(response.headers.get("content-length")==="0") return {error:"empty_file"};
-          return {};
-        },signal,12000);
-      } catch(e) {
-        signal.throwIfAborted();
-        return {warning:e.name==="TimeoutError" ? "media_timeout" : "media_unverified"};
-      }
+      const files=await listing(path.slice(0,path.lastIndexOf("/")));
+      return files?.has(pathKey(path)) ? {} : head(url);
     }
     try {return await bounded(s=>decode(url.href,path,s),signal,45000);}
     catch(e) {
       signal.throwIfAborted();
-      return e.name==="TimeoutError" ? {warning:"media_timeout"} : {error:"decode_failed"};
+      if(e.name==="TimeoutError") return {warning:"media_timeout"};
+      const status=await head(url);
+      if(status.error) return status;
+      const mediaCode=Number.isInteger(e.code) ? e.code : undefined;
+      return {error:status.warning ? "decode_unverified" : "decode_failed",
+        httpStatus:status.httpStatus,headWarning:status.warning,mediaCode};
     }
   }
-  return value=>{
+  // MATT audio masks refer to files in a single directory. Never request the
+  // literal mask, recurse through directories or change the authored action.
+  async function checkMask(path) {
+    const dir=path.slice(0,path.lastIndexOf("/"));
+    const parts=pathKey(path).split("*");
+    if(dir.includes("*") || parts.length!==2) return {warning:"mask_unverified"};
+    const files=await listing(dir);
+    if(!files) return {warning:"mask_unverified"};
+    const matches=[];
+    for(const [key,file] of files) {
+      if(localPath(file) && !file.includes("*") && key.startsWith(parts[0]) && key.endsWith(parts[1])
+          && key.slice(parts[0].length).indexOf("/")<0) matches.push(file);
+    }
+    if(!matches.length) return {warning:"mask_no_matches"};
+    if(matches.length>100) return {warning:"mask_unverified",matches:matches.length};
+    for(const file of matches) {
+      const result=await probe(file);
+      if(result.error || result.warning) return {...result,matchedFile:label(file),matches:matches.length};
+    }
+    return {matches:matches.length};
+  }
+  function probe(value) {
     signal.throwIfAborted();
     const path=localPath(value);
     if(!path) return {warning:"external_media"};
-    if(!results.has(path)) results.set(path,check(path));
+    if(!results.has(path)) results.set(path,audio.test(path) && path.includes("*") ? checkMask(path) : check(path));
     return results.get(path);
-  };
+  }
+  return probe;
 }

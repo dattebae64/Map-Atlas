@@ -4,7 +4,7 @@ import {faTargets,linkFaScene,repairFaScene,resumeFaLinks} from "./fa-links.mjs"
 import {snowyMedia} from "./snowy-media.mjs";
 import {reconcileMedia} from "./media-paths.mjs";
 import {enableViewer} from "./viewer.mjs";
-import {ID, bg, originalLevel, matchImport, titleOf, mediaFile, videoFile, unpack, variants, sceneData, repairImport} from "./data.mjs";
+import {ID, bg, originalLevel, matchImport, titleOf, mediaFile, videoFile, unpack, variants, baseChoices, withBase, sceneData, repairImport} from "./data.mjs";
 
 import {indexDirectory,forgetFolder,rememberFolder,rememberedFolder} from "./folder.mjs";
 import {readLevelScenes} from "./leveldb.mjs";
@@ -785,12 +785,24 @@ function openAtlas() {
       const controls = node("div","",main);
       controls.className = "cp-variants";
       const importedScene = v => matchImport(game.scenes.contents ?? game.scenes,v,options,pack,originalRoot);
-      let current;
+      const baseLabel=node("label","Основа для импорта ",main);
+      const baseSelect=node("select","",baseLabel);
+      let current, candidates=[];
+      function describe() {
+        const base=candidates[baseSelect.selectedIndex-1];
+        const source=base ?? current.scene;
+        info.textContent=current.name+" · Стены: "+(source.walls?.length ?? 0)+" · Источники света: "+(source.lights?.length ?? 0);
+        if(base) info.textContent+=" · Проверьте соответствие планировки перед импортом.";
+        else if(current.bases) info.textContent+=" · Только фон, без переноса настроек.";
+      }
+      baseSelect.onchange=describe;
       const importButton = button("Импорт",heading,applyVariant);
       const repairButton = button("Исправить фон и миниатюру",main,applyVariant);
       async function applyVariant() {
         if (importing || !current) return;
         const v = current;
+        const selected=withBase(v,candidates[baseSelect.selectedIndex-1]);
+        baseSelect.disabled=true;
         importing = true; repairButton.disabled = importButton.disabled = refresh.disabled = connectFolder.disabled = localButton.disabled = true;
         controls.inert = true; syncSelection();
         try {
@@ -811,14 +823,14 @@ function openAtlas() {
             ui.notifications.info(status.textContent);
             return;
           }
-          const data = sceneData(v,pack,mediaSize(probe));
+          const data = sceneData(selected,pack,mediaSize(probe));
           data.thumb = thumb;
           const doc = await CONFIG.Scene.documentClass.create(data,{keepEmbeddedIds:true});
           if (!doc) throw Error("Foundry отменил создание сцены.");
           ui.notifications.info("Сцена импортирована: "+doc.name);
           status.textContent = "Импортирована: "+doc.name;
         } catch(e) {status.textContent = "Ошибка импорта: "+e.message; console.error(ID,e);}
-        finally { importing = false; refresh.disabled = connectFolder.disabled = localButton.disabled = false; controls.inert = false; syncSelection(); choose(v,true); }
+        finally { importing = false; baseSelect.disabled = refresh.disabled = connectFolder.disabled = localButton.disabled = false; controls.inert = false; syncSelection(); choose(v,true); }
       }
       importButton.className="cp-primary";
       function choose(v,keepStatus=false) {
@@ -841,13 +853,35 @@ function openAtlas() {
             preview.setAttribute("aria-label",v.name);
           } else preview.alt=v.name;
           enableViewer(dialog,frame,preview,video);
-          preview.src=route(v.path);
           current=v;
+          candidates=[];
+          baseSelect.replaceChildren();
+          baseLabel.hidden=true;
+          if(v.bases && !importedScene(v)) {
+            const media=preview;
+            media.addEventListener(video?"loadedmetadata":"load",()=>{
+              if(media!==preview) return;
+              const choices=baseChoices(v,mediaSize(media));
+              candidates=choices.candidates;
+              node("option","Только фон",baseSelect);
+              for(const scene of candidates) {
+                const file=label(bg(scene));
+                const text=scene.name && scene.name!==file ? scene.name+" · "+file : file;
+                node("option",text,baseSelect);
+              }
+              baseSelect.selectedIndex=candidates.indexOf(choices.selected)+1;
+              baseLabel.hidden=!candidates.length;
+              importButton.disabled=importing || !!importedScene(v);
+              describe();
+            },{once:true});
+          }
+          preview.src=route(v.path);
         }
-        info.textContent = v.name+" · Стены: "+(v.scene.walls?.length ?? 0)+" · Источники света: "+(v.scene.lights?.length ?? 0)+(v.exact ? "" : " · Настройки взяты из сцены «"+v.scene.name+"»");
+        describe();
         for (const [i,b] of [...controls.children].entries()) b.setAttribute("aria-pressed",String(v===options[i]));
         const existing = importedScene(v);
-        importButton.disabled = !!existing;
+        baseLabel.hidden=!!existing || !candidates.length;
+        importButton.disabled = !!existing || (!!v.bases && !baseSelect.options.length);
         importButton.title = existing ? "Уже в сценах мира" : "Импортировать вариант «"+v.name+"»";
         repairButton.hidden = !existing;
         repairButton.disabled = !existing || !!existing.conflict;

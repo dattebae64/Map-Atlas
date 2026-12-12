@@ -12,6 +12,13 @@ with sync_playwright() as pw:
   if not path:return r.fulfill(body='<link rel="stylesheet" href="/atlas.css"><body></body>',content_type='text/html')
   if path.endswith(('.mjs','.json','.css')) and Path(path).is_file():
    return r.fulfill(body=Path(path).read_bytes(),content_type='text/javascript' if path.endswith('.mjs') else 'application/json' if path.endswith('.json') else 'text/css')
+  if path.endswith('Mixed/module.json'):
+   return r.fulfill(json={'id':'mixed','title':'Mixed','packs':[{'type':'Scene','path':'packs/test.db'}]})
+  if path.endswith('Mixed/map-atlas-scene-index.json'):
+   source={'_id':'base','name':'Brothel','width':100,'height':100,'walls':[{'_id':'w','c':[0,0,2,2]}],'img':'modules/mixed/maps/Brothel_Original_Day.jpg'}
+   return r.fulfill(json={'format':1,'packs':{'packs/test.db':{'text':json.dumps(source)}}})
+  if path.endswith('denied.jpg'):return r.fulfill(status=403)
+  if path.endswith('invalid.jpg'):return r.fulfill(body='not a JPEG',content_type='image/jpeg')
   if path.endswith('Test.png'):return r.fulfill(status=404)
   if path.startswith('FA/'):return r.fulfill(status=404)
   return r.fulfill(body='<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"></svg>',content_type='image/svg+xml')
@@ -22,7 +29,7 @@ with sync_playwright() as pw:
  paths=[json.load(open('scene-data/Snowy/snowystar-year-1-content/'+v['id']+'.json'))['levels'][0]['background']['src'].lstrip('/').replace('modules/','modules/map-atlas/Snowy/') for g in snow for v in g['variants']]
  js("""async paths=>{
  window.Hooks={on(){},once(n,f){f()}};
- window.mod={version:'1.13.0'};window.game={version:'14.test',user:{isGM:false},scenes:[],modules:{get:id=>id==='map-atlas'?mod:null}};
+ window.mod={version:'1.14.0'};window.game={version:'14.test',user:{isGM:false},scenes:[],modules:{get:id=>id==='map-atlas'?mod:null}};
  window.ui={notifications:{info(){},warn(){}}};
  window.CONFIG={Scene:{documentClass:{async create(data){
   if(window.hold) await new Promise(resolve=>window.finishImport=resolve);
@@ -90,25 +97,61 @@ with sync_playwright() as pw:
   if stop:click('Остановить')
   with page.expect_download() as downloaded: click('Скачать JSON')
   report=json.loads(downloaded.value.path().read_text())
+  if report['summary']['errors']:
+   click('Повторить только ошибки')
+   with page.expect_download() as downloaded: click('Скачать JSON')
+   retry=json.loads(downloaded.value.path().read_text())
+   assert retry['selectionComplete'] and retry['scope']=='retry' and not retry['complete']
+   assert retry['summary']['scenes']==report['summary']['errors']
   page.locator('.cp-check').get_by_role('button',name='Закрыть',exact=True).click()
   page.wait_for_selector('.cp-check',state='detached')
   return report
  page.locator('input[type=search]').fill('not-in-list')
  quick=diagnose()
  assert quick['summary']['scenes']==1 and quick['summary']['errors']==0, quick
- assert quick['atlas']=='1.13.0'
+ assert quick['atlas']=='1.14.0'
  deep=diagnose(deep=True)
  assert deep['scenes'][0]['mediaSize']==[100,100] and deep['summary']['ok']==1,deep
  js("ext='.png'")
  click('Обновить')
  page.wait_for_selector('nav button',state='attached')
  broken=diagnose(deep=True)
- assert broken['summary']['errors']==1 and {i['code'] for i in broken['scenes'][0]['issues']}=={'decode_failed','world_path_outdated'},broken
+ assert broken['summary']['errors']==1 and {i['code'] for i in broken['scenes'][0]['issues']}=={'http_404','world_path_outdated'},broken
  tab('Snowy')
  page.wait_for_selector('nav button')
  partial=diagnose(stop=True)
  assert partial['cancelled'] and not partial['complete'],partial['summary']
  assert js('game.scenes.length===3')
+ checks=js("""async()=>{
+  const {mediaProbe}=await import('/diagnostic-media.mjs');
+  const probe=mediaProbe({deep:true,route:p=>'/'+p,signal:new AbortController().signal});
+  return [await probe('modules/demo/denied.jpg'),await probe('modules/demo/invalid.jpg')];
+ }""")
+ assert checks[0]['error']=='http_403' and checks[1]['error']=='decode_failed' and checks[1]['httpStatus']==200,checks
+ tab('Czepeku')
+ js("""()=>{const root='modules/map-atlas/Czepeku/Maps',pack=root+'/Mixed';
+ foundry.applications.apps.FilePicker.browse=async(_,p)=>({
+ dirs:p===root?[pack]:p===pack?[pack+'/maps']:[],
+ files:p===pack?[p+'/module.json',p+'/map-atlas-scene-index.json']:p===pack+'/maps'?
+ ['Brothel_Original_Day','Brothel_Original_Night','Other'].map(n=>p+'/'+n+'.jpg'):[]})}""")
+ click('Обновить')
+ click('Mixed')
+ click('Brothel Original Night')
+ base=page.locator('main select')
+ base.wait_for()
+ assert base.input_value().startswith('Brothel · ')
+ click('Импорт')
+ wait(4)
+ assert js('game.scenes.at(-1).walls.length===1')
+ click('Other')
+ base.wait_for()
+ assert base.input_value()=='Только фон'
+ click('Импорт')
+ wait(5)
+ assert js('!game.scenes.at(-1).walls && game.scenes.at(-1).width===100')
+ mixed=diagnose(deep=True)
+ assert mixed['summary']['errors']==0 and mixed['summary']['warnings']==2,mixed
+ print('Base selection, background-only import, retry and HTTP diagnosis OK')
  print('Diagnostics: filtered list, deep decode, cancellation, JSON download OK')
  print('GM gate, import lock, viewer Escape, tabs, search, IndexedDB cleanup OK. JS errors',errors)
  assert not errors

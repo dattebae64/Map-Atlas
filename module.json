@@ -2,7 +2,7 @@
   "id": "map-atlas",
   "title": "Map Atlas",
   "description": "Локальный каталог сцен и вариантов Czepeku, Forgotten Adventures и Snowy для мастера.",
-  "version": "1.13.0",
+  "version": "1.14.0",
   "compatibility": {
     "minimum": "14",
     "maximum": "14"

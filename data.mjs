@@ -39,7 +39,7 @@ export function variants(scenes, files, title) {
   const prefix = (names[0] ?? "").split("_");
   prefix.pop();
   while (prefix.length && !names.every(n => n.startsWith(prefix.join("_") + "_"))) prefix.pop();
-  const base = images.get(paths.find(p => rank(p) === 0))?.[0] ?? scenes.find(s => s.name === title) ?? images.values().next().value?.[0];
+  const bases = [...images.values()].flat();
   return paths.flatMap(path => (images.get(path) ?? [null]).map((scene,i) => {
     let name = stem(path).slice(prefix.length ? prefix.join("_").length+1 : 0)
       .replace(/[_ -]Ungridded$/i,"").replaceAll("_"," ").replace(/([a-z])([A-Z])/g,"$1 $2");
@@ -49,9 +49,37 @@ export function variants(scenes, files, title) {
     if (authorName && time && key(authorName) === key(name.slice(0,-time[0].length))) name = authorName + time[0];
     const shared=images.get(path)?.length>1;
     if(shared) name=(scene.name || name)+" · "+(i+1);
-    return {path,shared, name: name || scene?.name || title, scene: scene ?? base, exact: !!scene};
+    const variant={path,shared,name:name || scene?.name || title,scene,exact:!!scene};
+    if(!scene && bases.length) {
+      // An extra file is a standalone background until the preview supplies dimensions.
+      variant.bases=bases;
+      variant.imageOnly=true;
+      variant.scene={name:variant.name,grid:{type:0},tokenVision:false,environment:{globalLight:{enabled:true}}};
+    }
+    return variant;
   }));
 }
+// Keep structural tokens (roof, floor, B4, etc.) and the directory. A matching
+// size alone is insufficient in packs containing several unrelated maps.
+function family(path) {
+  const name=stem(path).toLowerCase().split(/[_ -]+/)
+    .filter(t=>t && !["gl","gridless","ungridded","original","day","night","rain","snow","4k","hd"].includes(t))
+    .join("");
+  return name && pathKey(path.slice(0,path.lastIndexOf("/")+1))+name;
+}
+export function baseChoices(variant,size) {
+  const key=family(variant.path);
+  const candidates=variant.bases.filter(s=>size.width>0 && size.height>0 && s.width===size.width && s.height===size.height);
+  const related=candidates.filter(s=>key && family(bg(s))===key);
+  const best=related.filter(s=>rank(bg(s))===0);
+  const matches=best.length ? best : related;
+  const sameFamily=new Set(related);
+  return {candidates:[...related,...candidates.filter(s=>!sameFamily.has(s))],selected:matches.length===1 ? matches[0] : null};
+}
+export function withBase(variant,base) {
+  return base ? {...variant,scene:base,imageOnly:false} : variant;
+}
+
 export function normalizeWalls(walls) {
   for (const wall of walls ?? []) {
     const inherited = wall.sense;
@@ -139,8 +167,8 @@ export function matchImport(scenes,variant,options,pack,originalRoot) {
     if(flag.sourceId && (!variant.exact || flag.sourceId!==variant.scene._id)) continue;
     if(old!==variant.path && pathKey(old)!==path) {
       if(!converted(old,variant.path)) continue;
-      if(options.some(v=>pathKey(v.path)===pathKey(old))) continue;
-      if(options.some(v=>v!==variant && converted(old,v.path) && (!flag.sourceId || v.scene._id===flag.sourceId)))
+      if(options.some(v=>v.path && pathKey(v.path)===pathKey(old))) continue;
+      if(options.some(v=>v.path && v!==variant && converted(old,v.path) && (!flag.sourceId || v.scene._id===flag.sourceId)))
         return {conflict:true};
     }
     if(!flag.sourceId && variant.shared) return {conflict:true};
@@ -170,7 +198,7 @@ export async function repairImport(match,variant,thumb,size,pack,relocate) {
   const moved=flag.pack===pack.root ? structuredClone(current) : relocate(current,flag.pack,pack.root);
   const target=moved.levels.find(l=>l._id===level._id);
   target.background.src=variant.path;
-  if(!variant.scene.levels?.length) {
+  if(!variant.bases && !variant.scene.levels?.length) {
     for(const key of ["anchorX","anchorY"]) {
       if(target.textures?.[key]===0 && (variant.scene.background?.[key]??0)===0) target.textures[key]=0.5;
     }
