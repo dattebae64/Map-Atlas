@@ -180,7 +180,7 @@ function documents(rows) {
   }
   return scenes;
 }
-export async function readLevelScenes(read, listedNames=[], completeListing=false) {
+export async function readLevelScenes(read, listedNames=[], completeListing=false, warn=console.warn) {
   const name=utf8.decode(await read("CURRENT")).trim();
   requireData(/^MANIFEST-\d+$/.test(name),"некорректный файл CURRENT");
   const {tables,log,previous}=manifest(await read(name));
@@ -203,6 +203,9 @@ export async function readLevelScenes(read, listedNames=[], completeListing=fals
   // A local directory snapshot is complete. A server listing may hide journal files.
   const logs=new Set(completeListing ? [] : [previous,log].filter(Boolean));
   for(const file of listedNames) if(/^\d+\.log$/.test(file) && (parseInt(file,10)>=log || parseInt(file,10)===previous)) logs.add(parseInt(file,10));
+  if(completeListing) for(const id of new Set([previous,log])) {
+    if(id && !logs.has(id)) warn("LevelDB: нет журнала "+number(id)+".log. Снимок может быть неполным.");
+  }
   for(const id of logs) readJournal(await read(number(id)+".log"),save);
   return documents(rows);
 }

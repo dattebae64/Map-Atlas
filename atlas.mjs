@@ -1,9 +1,12 @@
+import {diagnosticDialog} from "./diagnostic-ui.mjs";
+import {label} from "./diagnostic-media.mjs";
+import {faTargets,linkFaScene,repairFaScene,resumeFaLinks} from "./fa-links.mjs";
 import {snowyMedia} from "./snowy-media.mjs";
 import {reconcileMedia} from "./media-paths.mjs";
 import {enableViewer} from "./viewer.mjs";
-import {ID, titleOf, mediaFile, videoFile, unpack, variants, sceneData, repairImport} from "./data.mjs";
+import {ID, bg, originalLevel, matchImport, titleOf, mediaFile, videoFile, unpack, variants, sceneData, repairImport} from "./data.mjs";
 
-import {indexDirectory,rememberFolder,rememberedFolder} from "./folder.mjs";
+import {indexDirectory,forgetFolder,rememberFolder,rememberedFolder} from "./folder.mjs";
 import {readLevelScenes} from "./leveldb.mjs";
 
 import {faRoot,faAsset,prepareFaScene} from "./fa.mjs";
@@ -11,8 +14,8 @@ import {authors,discoverLibrary,relocate,snowySections,snowyYears} from "./catal
 
 const browse = path => foundry.applications.apps.FilePicker.browse("data", path);
 const route = path => foundry.utils.getRoute(path);
-async function responseFor(path) {
-  const response = await fetch(route(path), {cache:"no-store"});
+async function responseFor(path,signal) {
+  const response = await fetch(route(path), {cache:"no-store",signal});
   if (!response.ok) throw Object.assign(Error(path + " (HTTP " + response.status + ")"),{status:response.status});
   return response;
 }
@@ -60,8 +63,28 @@ function mapThumbnail(image) {
   canvas.getContext("2d").drawImage(image,(canvas.width-width)/2,(canvas.height-height)/2,width,height);
   return canvas.toDataURL("image/webp",0.85);
 }
+let importing=false;
+function releaseVideos(parent) {
+  for(const video of parent.querySelectorAll("video")) {
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
+  }
+}
+function tabKeys(group) {
+  group.addEventListener("keydown",event=>{
+    const tabs=[...group.children], i=tabs.indexOf(event.target);
+    if(i<0 || importing) return;
+    const next={ArrowLeft:(i+tabs.length-1)%tabs.length,ArrowRight:(i+1)%tabs.length,Home:0,End:tabs.length-1}[event.key];
+    if(next===undefined) return;
+    event.preventDefault();
+    tabs[next].focus();
+    tabs[next].click();
+  });
+}
 function openAtlas() {
   if (!game.user.isGM || document.querySelector("#cp-atlas")) return;
+  if(importing) return ui.notifications.warn("Идёт импорт. Дождись завершения.");
   const dialog = node("dialog","",document.body);
   dialog.id = "cp-atlas";
   const head = node("header","",dialog);
@@ -69,8 +92,18 @@ function openAtlas() {
   const refresh = button("Обновить",head,()=>scan(null,true));
   const localButton = button("Папки Foundry",head,openFoundryFolder);
   const connectFolder=button("Подключить папку с ПК",head,()=>picker.click());
+  const forget=button("Забыть папку",head,async()=>{
+    if(importing || !confirm("Удалить сохранённую копию данных Atlas из браузера? Исходные файлы останутся на диске.")) return;
+    try {
+      await forgetFolder();
+      localFiles=undefined;
+      catalogs.clear();
+      await scan(null,true);
+    } catch(e) {status.textContent="Не удалось очистить хранилище: "+e.message;}
+  });
+  forget.hidden=true;
   connectFolder.title="Выбери Data/modules/map-atlas на компьютере хоста";
-  button("Закрыть",head,()=>dialog.close());
+  button("Закрыть",head,()=>{if(!importing) dialog.close();});
   const picker = node("input","",head);
   picker.type = "file";
   picker.webkitdirectory = true;
@@ -83,10 +116,33 @@ function openAtlas() {
   const tabs=node("div","",bar);
   tabs.className="atlas-authors";
   tabs.setAttribute("role","tablist");
-  for(const entry of authors) {
-    const tab=button(entry.name,tabs,()=>{if (!importing && author!==entry) {lastCategory.set(author.name,category); author=entry; category=lastCategory.get(author.name) ?? "Maps"; search.value=""; for(const item of tabs.children) item.setAttribute("aria-selected",String(item===tab)); return scan();}});
+  tabs.setAttribute("aria-label","Авторы");
+  tabKeys(tabs);
+  function selectTab(tab) {
+    for(const item of tab.parentElement.children) {
+      item.setAttribute("aria-selected",String(item===tab));
+      item.tabIndex=item===tab ? 0 : -1;
+    }
+  }
+  function addTab(group,name,selected,action) {
+    const tab=button(name,group,()=>{
+      if(importing || tab.getAttribute("aria-selected")==="true") return;
+      selectTab(tab);
+      search.value="";
+      action();
+      return scan();
+    });
     tab.setAttribute("role","tab");
-    tab.setAttribute("aria-selected",String(author===entry));
+    tab.setAttribute("aria-controls","cp-atlas-panel");
+    tab.setAttribute("aria-selected",String(selected));
+    tab.tabIndex=selected ? 0 : -1;
+  }
+  for(const entry of authors) {
+    addTab(tabs,entry.name,author===entry,()=>{
+      lastCategory.set(author.name,category);
+      author=entry;
+      category=lastCategory.get(author.name) ?? "Maps";
+    });
   }
   let category="Maps";
   let snowRoots=new Map();
@@ -94,22 +150,15 @@ function openAtlas() {
   const sections=node("div","",bar);
   sections.className="atlas-authors atlas-sections";
   sections.setAttribute("role","tablist");
+  tabKeys(sections);
   sections.setAttribute("aria-label","Разделы автора");
   function drawSections(names) {
     sections.replaceChildren();
-    for(const name of names) {
-    const tab=button(name,sections,()=>{
-      if (name===category || importing) return;
-      category=name;
-      search.value="";
-      for(const item of sections.children) item.setAttribute("aria-selected",String(item===tab));
-      return scan();
-    });
-    tab.setAttribute("role","tab");
-    tab.setAttribute("aria-selected",String(name===category));
-  }
+    for(const name of names) addTab(sections,name,name===category,()=>{category=name;});
   }
   const content = node("section","",dialog);
+  content.id="cp-atlas-panel";
+  content.setAttribute("role","tabpanel");
   const aside = node("aside","",content);
   const search = node("input","",aside);
   search.type = "search";
@@ -122,17 +171,46 @@ function openAtlas() {
   const main = node("main","",content);
   const status = node("footer","",dialog);
   status.setAttribute("role","status");
-  let packs = [], selected, localFiles, epoch = 0, importing = false;
+  let packs = [], selected, localFiles, epoch = 0;
+  let scanErrors=[];
+  const check=button("Диагностика вкладки",bar,()=>{
+    if(importing || !game.user.isGM || dialog.querySelector(".cp-check")) return;
+    stopSearch();
+    filterList();
+    const modules={};
+    for(const id of ["monks-active-tiles","tagger"]) {
+      const mod=game.modules.get(id);
+      modules[id]=mod?.active ? mod.version : null;
+    }
+    diagnosticDialog(dialog,{
+      onClose:()=>{if(dialog.open && search.value.trim()) startSearch();},
+      packs:[...packs],scanErrors,
+      info:{atlas:game.modules.get(ID).version,foundry:game.version,system:game.system?.id,
+        author:author.name,section:author.name==="FA" ? null : category,modules},
+      world:game.scenes.contents ?? game.scenes,Scene:CONFIG.Scene.documentClass,
+      browse,route,json:async(path,signal)=>(await responseFor(path,signal)).json(),
+      snowy:snowyMedia(libraryList),readPack:pack=>readVariants(pack,false,true)
+    });
+  });
   let ignoreNextClose=false;
   dialog.addEventListener("close",()=>{
     if(ignoreNextClose) { ignoreNextClose=false; return; }
-    stopSearch(); epoch++; dialog.remove();
+    stopSearch(); epoch++; releaseVideos(dialog); dialog.remove();
   });
+  dialog.addEventListener("cancel",event=>{if(importing) event.preventDefault();});
   dialog.showModal();
   const localTrees=new WeakMap();
   const catalogs=new Map();
   const recent=new Map();
   const variantNames=new WeakMap();
+  let pendingReads=new WeakMap();
+  function readOnce(pack) {
+    if(!pendingReads.has(pack)) {
+      const cache=pendingReads;
+      cache.set(pack,readVariants(pack).finally(()=>cache.delete(pack)));
+    }
+    return pendingReads.get(pack);
+  }
   let searchTimer, searchGeneration=0, indexing=false, skipped=0;
   function stopSearch() {
     clearTimeout(searchTimer);
@@ -148,18 +226,19 @@ function openAtlas() {
       indexing=true;
       const generation=searchGeneration;
       searchTimer=setTimeout(async()=>{
+        let lastDraw=performance.now();
         for(const pack of pending) {
           if(generation!==searchGeneration) return;
           if(variantNames.has(pack)) continue;
           try {
-            const {options}=await readVariants(pack);
+            const {options}=await readOnce(pack);
             if(generation!==searchGeneration) return;
             variantNames.set(pack,options.map(v=>v.name.toLowerCase()));
           } catch {
             if(generation!==searchGeneration) return;
             skipped++;
           }
-          filterList();
+          if(performance.now()-lastDraw>100) {filterList(); lastDraw=performance.now();}
         }
         if(generation===searchGeneration) {indexing=false; filterList();}
       },200);
@@ -183,7 +262,8 @@ function openAtlas() {
         return;
       }
       if(categoryRoot) category=categoryRoot;
-      for(const tab of sections.children) tab.setAttribute("aria-selected",String(tab.textContent===category));
+      const selectedTab=[...sections.children].find(tab=>tab.textContent===category);
+      if(selectedTab) selectTab(selectedTab);
       search.value="";
       await scan();
       const pack=packs.find(p=>path===p.root || path.startsWith(p.root+"/"));
@@ -207,21 +287,35 @@ function openAtlas() {
     }
   }
   let resolveSnowyMedia=snowyMedia(libraryList);
+  const pendingNames=items=>{
+    const ids=new Set(items.flatMap(item=>item.paths.map(path=>path.split(".")[1])));
+    return [...ids].map(id=>packs.find(p=>p.id===id)?.title ?? id).join(", ");
+  };
   async function scan(files,force=false) {
+    if(importing) return;
     stopSearch();
+    releaseVideos(main);
     const ticket = ++epoch;
-    refresh.disabled = connectFolder.disabled = localButton.disabled = true;
+    check.disabled=true;
+    scanErrors=[];
+    forget.disabled=refresh.disabled = connectFolder.disabled = localButton.disabled = true;
     const fa=author.name==="FA";
     sections.hidden=connectFolder.hidden=localButton.hidden=fa;
+    const refocus=sections.contains(document.activeElement);
     sections.inert=true;
     main.replaceChildren(); list.replaceChildren();
     status.textContent = "Поиск в "+author.name+"/"+category+"…";
     packs=[]; selected=null; count.textContent="Загрузка…";
-    if(force || Array.isArray(files)) resolveSnowyMedia=snowyMedia(libraryList);
-    if(force) recent.clear();
-    if(Array.isArray(files)) {catalogs.clear(); recent.clear();}
+    if(force || Array.isArray(files)) {
+      resolveSnowyMedia=snowyMedia(libraryList);
+      recent.clear();
+      deniedPacks.clear();
+      pendingReads=new WeakMap();
+      catalogs.clear();
+    }
 
     let warning = "";
+    const sectionErrors=[];
     try {
       if(!fa) {
         if (Array.isArray(files)) {
@@ -232,7 +326,7 @@ function openAtlas() {
       }
       if(ticket!==epoch) return;
       if(author.name==="Snowy") {
-        const groups=await snowySections(author,libraryList,fileText);
+        const groups=await snowySections(author,libraryList,fileText,sectionErrors);
         if(ticket!==epoch) return;
         snowRoots=groups;
         const years=[...groups.keys()].sort((a,b)=>/^\d{4}$/.test(a) && /^\d{4}$/.test(b) ? b.localeCompare(a) : a.localeCompare(b,"ru",{numeric:true}));
@@ -246,7 +340,7 @@ function openAtlas() {
         }
       } else drawSections(fa ? [] : ["Maps","Scenes"]);
       const key=fa ? "FA" : author.root+"/"+category;
-      if(force) catalogs.delete(key);
+
       let entry=catalogs.get(key);
       if(!entry) {
         if(fa) {
@@ -270,8 +364,11 @@ function openAtlas() {
             const rows=[];
             for(const pack of entry.packs) {
               if(!pack.manifest) { rows.push(pack); continue; }
-              const {scenes,originalRoot}=await readVariants(pack,true);
-              for(const scene of scenes) rows.push({root:pack.root,sourceId:scene._id,title:scene.name,scene,originalRoot});
+              let result;
+              try {result=await readVariants(pack,true);}
+              catch(e) {entry.errors.push(pack.root+" — "+e.message); continue;}
+              const {scenes,originalRoot}=result;
+              for(const scene of scenes) rows.push({root:pack.root,sourceId:scene._id,title:scene.name,scene,originalRoot,warnings:result.warnings});
             }
             entry.packs=rows;
           }
@@ -283,15 +380,27 @@ function openAtlas() {
       }
       if(ticket!==epoch) return;
       packs=entry.packs;
-      const errors=entry.errors;
+      const errors=[...sectionErrors,...entry.errors];
+      scanErrors=errors.map(error=>({code:"folder_unavailable",folder:label(error.split(" — ")[0])}));
       drawList();
-      status.textContent=(errors.length ? "Не удалось прочитать папок: "+errors.length : "")+warning;
+      status.textContent=(errors.length ? "Пропущено папок: "+errors.length+" · "+errors[0] : "")+warning;
       node("p",packs.length ? "Выбери карту в списке." : fa ? "Каталог FA пуст." : "Добавь набор в map-atlas/"+author.name+"/"+category+" и нажми «Обновить».",main);
       if(Array.isArray(files) && !errors.length) status.textContent="Папка подключена"+warning;
     } catch(e) {
       if(ticket!==epoch) return;
+      scanErrors=[{code:"catalog_unavailable",status:e.status}];
       count.textContent="Каталог недоступен"; packs = []; status.textContent = "Ошибка сканирования: "+e.message+(fa ? "" : " · На компьютере хоста можно выбрать папку map-atlas вручную.");
-    } finally { if(ticket===epoch) { sections.inert=false; refresh.disabled = connectFolder.disabled = localButton.disabled = false; } }
+    } finally {
+      if(ticket===epoch) {
+        forget.hidden=fa || !localFiles;
+        connectFolder.textContent=localFiles ? "Переподключить папку" : "Подключить папку с ПК";
+        check.disabled=false;
+        forget.disabled=false;
+        sections.inert=false;
+        if(refocus && !sections.hidden) sections.querySelector('[aria-selected="true"]')?.focus();
+        refresh.disabled = connectFolder.disabled = localButton.disabled = false;
+      }
+    }
   }
   async function libraryList(path) {
     let tree=localFiles && localTrees.get(localFiles);
@@ -314,7 +423,8 @@ function openAtlas() {
     const cached=tree?.get(path);
     try {
       const remote=await browse(path);
-      return {files:remote.files,dirs:remote.dirs};
+      if(!cached || remote.files.length || remote.dirs.length) return {files:remote.files,dirs:remote.dirs};
+      return {files:[...cached.files],dirs:[...cached.dirs]};
     } catch(e) {
       if(!cached) throw e;
       return {files:[...cached.files],dirs:[...cached.dirs]};
@@ -341,6 +451,7 @@ function openAtlas() {
     return new Uint8Array(await source.arrayBuffer());
   }
   function syncSelection() {
+    check.disabled=importing;
     for (const b of list.children) {
       b.setAttribute("aria-pressed",String(b.dataset.root === (selected?.sourceId ? selected.root+"#"+selected.sourceId : selected?.root)));
       b.disabled = importing;
@@ -384,30 +495,78 @@ function openAtlas() {
     const missing=["monks-active-tiles","tagger"].filter(id=>!game.modules.get(id)?.active);
     if(missing.length) node("p","Для авторских автоматизаций включи: "+missing.join(", "),main);
     const existing=()=>game.scenes.find(s=>s.flags?.[ID]?.author==="FA" && s.flags[ID].sourceId===pack.id);
-    const action=button("Импорт",heading,async()=>{
-      if(importing || existing()) return;
-      importing=true; refresh.disabled=action.disabled=true; syncSelection();
+    const world=()=>game.scenes.contents ?? game.scenes;
+    const action=button("Импорт",heading,()=>apply(false));
+    const repair=button("Проверить связи",heading,()=>apply(true));
+    async function apply(repairing) {
+      if(importing || !!existing()!==repairing) return;
+      importing=true;
+      refresh.disabled=action.disabled=repair.disabled=true;
+      syncSelection();
+      let created;
       try {
         const raw=await (await responseFor(pack.root)).json();
         const data=prepareFaScene(raw,pack.id);
-        if(preview.complete && preview.naturalWidth) data.thumb=mapThumbnail(preview);
-        const doc=await CONFIG.Scene.documentClass.create(data,{keepEmbeddedIds:true});
-        if(!doc) throw Error("Foundry отменил создание сцены.");
-        ui.notifications.info("Сцена импортирована: "+doc.name);
-        status.textContent="Импортирована: "+doc.name;
-      } catch(e){status.textContent="Ошибка импорта FA: "+e.message;console.error(ID,e);}
-      finally {importing=false; refresh.disabled=false; syncSelection(); updateButton();}
-    });
+        const targets=faTargets(world());
+        let result;
+        if(repairing) {
+          const doc=targets.get(pack.id);
+          if(!doc) throw Error("Нет единственной сцены FA с этим идентификатором.");
+          await resumeFaLinks(doc,targets);
+          result=await repairFaScene(doc,raw,targets);
+        } else {
+          const scripts=data.tiles?.reduce((n,t)=>n+(t.flags?.["monks-active-tiles"]?.actions??[]).filter(a=>a.action==="runcode").length,0)??0;
+          const behaviors=data.regions?.flatMap(r=>r.behaviors??[]).filter(b=>b.type==="executeScript").length??0;
+          const notes=[];
+          if(scripts+behaviors) notes.push("Встроенные скрипты: "+(scripts+behaviors)+". Они могут выполняться при активации.");
+          if(data.tokens?.some(t=>t.actorLink)) notes.push("Есть привязки к актёрам исходного мира. Проверь их вручную.");
+          if(behaviors && JSON.stringify(data.regions).includes("worlds/")) notes.push("Скрипт использует ресурсы исходного мира.");
+          if(notes.length && !confirm(notes.join("\n")+"\nИмпортировать сцену с авторскими настройками?")) return;
+          if(preview.complete && preview.naturalWidth) data.thumb=mapThumbnail(preview);
+          if(existing()) throw Error("Сцена уже импортирована.");
+          data._id=foundry.utils.randomID();
+          result=linkFaScene(data,targets,raw);
+          created=await CONFIG.Scene.documentClass.create(data,{keepId:true,keepEmbeddedIds:true});
+          if(!created) throw Error("Foundry отменил создание сцены.");
+          if(created._id!==data._id) throw Error("Foundry изменил ID. Проверь связи сцены.");
+          const updated=faTargets(world());
+          for(const doc of updated.values()) {
+            if(doc?.flags?.[ID]?.pending?.some(item=>item.paths.some(path=>path.startsWith("Scene."+pack.id+".")))) {
+              await resumeFaLinks(doc,updated);
+            }
+          }
+        }
+        let message=(repairing ? "Связи проверены: " : "Импортирована: ")+pack.title;
+        if(result.pending.length) message+=" · Нужны связанные сцены: "+pendingNames(result.pending);
+        if(result.issues.length) message+=" · Не найдены объекты: "+result.issues.join(", ");
+        status.textContent=message;
+        if(result.issues.length || result.pending.length) ui.notifications.warn(message);
+        else ui.notifications.info(message);
+      } catch(e) {
+        status.textContent=(created ? "Сцена создана, но не все связи проверены: " : "Ошибка FA: ")+e.message;
+        console.error(ID,e);
+      } finally {
+        importing=false;
+        refresh.disabled=repair.disabled=false;
+        syncSelection();
+        updateButton();
+      }
+    }
     action.className="cp-primary";
     function updateButton() {
       action.disabled=!!existing();
+      repair.hidden=!action.disabled;
+      const pending=existing()?.flags?.[ID]?.pending;
+      if(pending?.length) hint.textContent="Ожидаются связанные сцены: "+pendingNames(pending);
       if(action.disabled) action.title="Уже в сценах мира";
     }
     updateButton();
     preview.src=route(faAsset(pack.preview));
     status.textContent="";
   }
-  async function readVariants(pack,annual=false) {
+  async function readVariants(pack,annual=false,diagnostic=false) {
+    const warnings=[];
+    const warn=message=>warnings.push(message);
     let scenes = [];
     let index;
     if(pack.indexed && !hasLocalPack(pack.root)) {
@@ -425,7 +584,7 @@ function openAtlas() {
             if(!Object.hasOwn(files,name)) throw Error("В индексе отсутствует "+name+". Обнови индекс сцен.");
             return Uint8Array.from(atob(files[name]),ch=>ch.charCodeAt(0));
           };
-          scenes.push(...await readLevelScenes(read,Object.keys(files),true));
+          scenes.push(...await readLevelScenes(read,Object.keys(files),true,warn));
         }
         continue;
       }
@@ -452,7 +611,7 @@ function openAtlas() {
             if(!file) throw Error("В подключённой папке отсутствует "+path+"/"+name+". Проверь распаковку набора и подключи папку с ПК заново.");
             return new Uint8Array(await file.arrayBuffer());
           };
-          scenes.push(...await readLevelScenes(read,names,true));
+          scenes.push(...await readLevelScenes(read,names,true,warn));
         }
         continue;
       }
@@ -461,7 +620,9 @@ function openAtlas() {
         if(!localFiles?.has(declared.replace(/^modules\//,""))) {
           try {
             const parent=await browse(dir.slice(0,dir.lastIndexOf("/")));
-            useDirectory=parent.dirs.includes(dir) && !parent.files.includes(declared);
+            if(parent.dirs.includes(dir)) {
+              useDirectory=!parent.files.includes(declared) || (await browse(dir)).files.includes(dir+"/CURRENT");
+            }
           } catch { /* Some hosts disable directory listings. */ }
         }
         if(!useDirectory) {
@@ -489,28 +650,37 @@ function openAtlas() {
       const dirs=(await libraryList(pack.root)).dirs.filter(p=>/\/maps$/i.test(p));
       for(const dir of dirs) files.push(...(await libraryList(dir)).files.filter(k=>mediaFile.test(k)));
     } catch(e) {console.warn(ID,pack.root,e);}
-    ({scenes,files}=await reconcileMedia(scenes,files,pack.root,libraryList));
-    if(annual) return {scenes,originalRoot};
+    const media=await reconcileMedia(scenes,files,pack.root,libraryList);
+    warnings.push(...media.warnings);
+    ({scenes,files}=media);
+    if(annual) return {scenes,originalRoot,warnings};
     const options = variants(scenes,files,pack.title).filter(v=>v.scene);
+    if(diagnostic) {
+      for(const scene of scenes) if(!bg(scene)) options.push({scene,name:scene.name,exact:true});
+    }
     if (!options.length) throw Error("В наборе нет сцен с фоном.");
     if(pack.images) for (const option of options) option.imageOnly=true;
-    return {options,originalRoot};
+    return {options,originalRoot,warnings};
   }
   function showSnowy(pack,heading,content=main) {
     const scene=pack.scene;
-    const background=scene.levels?.[0]?.background?.src || scene.background?.src || scene.img || null;
+    if(pack.warnings?.length) node("p",pack.warnings.join(" · "),content);
+    const background=bg(scene) || null;
+    let media;
     const path=background || scene.thumb || scene.tiles?.[0]?.texture?.src;
     if(path) {
       const frame=node("div","",content);
       const video=videoFile.test(path);
-      const media=node(video ? "video" : "img","",frame);
+      media=node(video ? "video" : "img","",frame);
       media.className="cp-preview"; media.alt=pack.title;
       if(video) { media.controls=true; media.muted=true; media.playsInline=true; }
       enableViewer(dialog,frame,media,video);
       media.src=route(path);
     }
     node("p","Стены: "+(scene.walls?.length ?? 0)+" · Источники света: "+(scene.lights?.length ?? 0),content);
-    const existing=()=>game.scenes.find(s=>s.flags?.[ID]?.pack===pack.root && s.flags[ID].sourceId===pack.sourceId);
+    if(Math.max(scene.width,scene.height)>16384) node("p","Большая карта. Проверь поддержку текстур свыше 16 384 пикселей.",content);
+    const matches=()=>game.scenes.filter(s=>s.flags?.[ID]?.pack===pack.root && s.flags[ID].sourceId===pack.sourceId);
+    const existing=()=>matches()[0];
     const action=button("Импорт",heading,async()=>{
       if(importing) return;
       importing=true;
@@ -518,31 +688,25 @@ function openAtlas() {
       syncSelection();
       try {
         if(background) {
-          const probe=document.createElement(videoFile.test(background) ? "video" : "img");
-          probe.src=route(background);
-          if(videoFile.test(background)) {
-            try { await videoFrame(probe,background); }
-            finally {probe.pause(); probe.removeAttribute("src"); probe.load();}
-          } else {
-            try {await probe.decode();}
-            catch {throw Error("Фон недоступен: "+background+". Проверь папку ресурсов Snowy.");}
-          }
+          if(videoFile.test(background)) await videoFrame(media,background);
+          else try {await media.decode();}
+          catch {throw Error("Фон недоступен: "+background+". Проверь папку ресурсов Snowy.");}
         }
         const data=sceneData({scene,path:background,exact:true,name:scene.name},pack,{});
         data.name=scene.name;
         data.flags[ID].sourceId=pack.sourceId;
+        if(matches().length>1) throw Error("Несколько сцен мира соответствуют этому варианту. Исправление отменено.");
         const previous=existing();
         let doc;
         if(previous) {
           const current=previous.toObject();
-          const repaired=pack.snowyModule ? await resolveSnowyMedia(current,pack) : current;
-          const update=foundry.utils.diffObject(current,repaired);
-          if(background && previous.levels?.length) {
-            const level=previous.levels.find(l=>l._id===previous.initialLevel) ?? previous.levels[0];
-            update["levels"]=repaired.levels.map(l=>l._id===level._id ? {...l,background:{...l.background,src:background}} : l);
-          } else if(background) {
-            if(current.background) update["background.src"]=background;
-            else update.img=background;
+          const flag=current.flags[ID];
+          if(!background) throw Error("Нет исходного фона для исправления.");
+          const level=originalLevel(current,flag,background);
+          const update={["flags."+ID+".path"]:background,["flags."+ID+".levelId"]:level._id};
+          if(level.background.src!==background) {
+            level.background.src=background;
+            update.levels=current.levels;
           }
           doc=await previous.update(update);
         } else doc=await CONFIG.Scene.documentClass.create(data,{keepEmbeddedIds:true});
@@ -561,6 +725,8 @@ function openAtlas() {
     return action;
   }
   async function load(pack) {
+    if(importing) return;
+    releaseVideos(main);
     selected = pack;
     const ticket = ++epoch;
     syncSelection(); main.replaceChildren();
@@ -574,12 +740,14 @@ function openAtlas() {
       const controls=node("div","",main);
       controls.className="cp-variants";
       let selection=0, action;
-      const buttons=pack.variants.map(v=>button(v.label,controls,()=>choose(v)));
+      const labels=pack.variants.map(v=>v.label);
+      const buttons=pack.variants.map(v=>button(labels.indexOf(v.label)===labels.lastIndexOf(v.label) ? v.label : v.label+" · "+v.id.slice(0,5),controls,()=>choose(v)));
       async function choose(variant) {
         if(importing) return;
         const request=++selection;
         action?.remove();
         action=null;
+        releaseVideos(content);
         content.replaceChildren();
         for(const [i,b] of buttons.entries()) b.setAttribute("aria-pressed",String(pack.variants[i]===variant));
         status.textContent="Чтение сцены…";
@@ -605,17 +773,18 @@ function openAtlas() {
     if(pack.fa) { showFa(pack,ticket,heading); return; }
     try {
       let item=recent.get(pack);
-      if(!item) item=await readVariants(pack);
+      if(!item) item=await readOnce(pack);
       if(ticket!==epoch) return;
       recent.delete(pack); recent.set(pack,item);
       if(recent.size>3) recent.delete(recent.keys().next().value);
-      const {options,originalRoot}=item;
+      const {options,originalRoot,warnings}=item;
+      if(warnings.length) node("p","Предупреждение: "+warnings.join(" · "),main);
       const mediaBox = node("div","",main);
       let preview;
       const info = node("p","",main);
       const controls = node("div","",main);
       controls.className = "cp-variants";
-      const importedScene = v => game.scenes.find(s=>[s.flags?.[ID],s.flags?.["czepeku-atlas"]].some(flag=>flag && ((flag.pack===pack.root && flag.path===v.path) || (flag.pack===originalRoot && relocate(flag.path,originalRoot,pack.root)===v.path))));
+      const importedScene = v => matchImport(game.scenes.contents ?? game.scenes,v,options,pack,originalRoot);
       let current;
       const importButton = button("Импорт",heading,applyVariant);
       const repairButton = button("Исправить фон и миниатюру",main,applyVariant);
@@ -636,14 +805,8 @@ function openAtlas() {
           const thumb = mapThumbnail(probe);
           const existing = importedScene(v);
           if (existing) {
-            if(originalRoot!==pack.root && existing.levels.some(l=>l.background.src===relocate(v.path,pack.root,originalRoot))) {
-              const current=existing.toObject();
-              const moved=relocate(current,originalRoot,pack.root);
-              const update=foundry.utils.diffObject(current,moved);
-              update["flags."+ID]={pack:pack.root,path:v.path};
-              await existing.update(update);
-            }
-            await repairImport(existing,v,thumb);
+            if(existing.conflict) throw Error("Неоднозначная связь со сценой мира.");
+            await repairImport(existing,v,thumb,mediaSize(probe),pack,relocate);
             status.textContent = "Фон и миниатюра проверены: "+existing.name;
             ui.notifications.info(status.textContent);
             return;
@@ -687,7 +850,8 @@ function openAtlas() {
         importButton.disabled = !!existing;
         importButton.title = existing ? "Уже в сценах мира" : "Импортировать вариант «"+v.name+"»";
         repairButton.hidden = !existing;
-        repairButton.disabled = !existing;
+        repairButton.disabled = !existing || !!existing.conflict;
+        if(existing?.conflict) info.textContent+=" · Найдено неоднозначное совпадение. Проверь варианты и сцены мира.";
         if (!keepStatus) status.textContent = "Вариантов: "+options.length;
       }
       for (const v of options) button(v.name,controls,()=>choose(v));

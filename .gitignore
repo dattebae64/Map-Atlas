@@ -1,7 +1,8 @@
 /Czepeku/Maps/
 /Czepeku/Scenes/
-/FA/fa_battlemaps/Maps/
-/FA/fa-battlemaps/images/
+/FA/fa_battlemaps/
+/FA/fa-battlemaps/
+map-atlas-scene-index.json
 /Snowy/*/maps/
 /Data/
 /Config/

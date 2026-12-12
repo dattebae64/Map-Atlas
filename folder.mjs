@@ -77,3 +77,16 @@ export async function rememberedFolder() {
   finally { db?.close(); }
   return session;
 }
+
+export async function forgetFolder() {
+  session=undefined;
+  const db=await openDatabase();
+  try {
+    await new Promise((resolve,reject)=>{
+      const tx=db.transaction("files","readwrite");
+      tx.oncomplete=resolve;
+      tx.onabort=()=>reject(tx.error);
+      tx.objectStore("files").clear();
+    });
+  } finally {db.close();}
+}

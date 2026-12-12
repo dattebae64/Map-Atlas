@@ -14,11 +14,12 @@ foreach ($manifest in Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'Czepe
             $key = ($pack.path -replace '^\.?/','').TrimEnd('/')
             $path = [IO.Path]::GetFullPath((Join-Path $root $key))
             if (!$path.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)) { throw "Invalid pack path: $key" }
-            if ((Test-Path -LiteralPath $path -PathType Leaf) -and $path.EndsWith('.db',[StringComparison]::OrdinalIgnoreCase)) {
+            $dir = $path -replace '\.db$',''
+            $hasCurrent = Test-Path -LiteralPath (Join-Path $dir 'CURRENT') -PathType Leaf
+            if (!$hasCurrent -and (Test-Path -LiteralPath $path -PathType Leaf) -and $path.EndsWith('.db',[StringComparison]::OrdinalIgnoreCase)) {
                 $packs[$key] = @{ text = [IO.File]::ReadAllText($path) }
                 continue
             }
-            $dir = $path -replace '\.db$',''
             $current = [IO.File]::ReadAllText((Join-Path $dir 'CURRENT')).Trim()
             if ($current -notmatch '^MANIFEST-\d+$') { throw "Invalid CURRENT in $dir" }
             $files = @{}

@@ -1,3 +1,4 @@
+import {decodeName} from "./media-paths.mjs";
 import {ID,mediaFile} from "./data.mjs";
 
 export const authors = [{name:"Czepeku",root:"modules/"+ID+"/Czepeku"},{name:"FA",root:"modules/"+ID+"/FA"},{name:"Snowy",root:"modules/"+ID+"/Snowy"}];
@@ -8,7 +9,7 @@ export const snowyYears=new Map([
   ["snowysmaps-year-3","Год 3"]
 ]);
 
-export async function snowySections(author,list,readText) {
+export async function snowySections(author,list,readText,errors=[]) {
   const groups=new Map([...snowyYears].map(([id,year])=>[year,author.root+"/"+id]));
   let dirs;
   try { ({dirs}=await list(author.root)); } catch { return groups; }
@@ -16,13 +17,14 @@ export async function snowySections(author,list,readText) {
     const folder=root.split("/").pop();
     let name=snowyYears.get(folder);
     if(!name && /^\d{4}$/.test(folder)) name=folder;
-    if(!name) {
+    if(!name) try {
       const {files}=await list(root);
       if(files.includes(root+"/module.json")) {
         const manifest=JSON.parse(await readText(root+"/module.json"));
         name=snowyYears.get(manifest.id);
       }
     }
+    catch(e) { errors.push(root+" — "+e.message); }
     if(name) groups.set(name,root);
   }
   return groups;
@@ -43,11 +45,11 @@ export async function discoverLibrary(author, category, list, readText, sectionR
     const images=files.filter(f=>mediaFile.test(f));
     if (author.name==="Snowy" && dir===sectionRoot) {
       for(const image of images) {
-        const title=decodeURIComponent(image.split("/").pop()).replace(/\.[^.]+$/,"");
+        const title=decodeName(image.split("/").pop()).replace(/\.[^.]+$/,"");
         packs.push({root:image,title,images:[image],category});
       }
     } else if (images.length) {
-      const title=decodeURIComponent(dir.split("/").pop());
+      const title=decodeName(dir.split("/").pop());
       packs.push({root:dir,title,images,category});
     }
     pending.push(...dirs);

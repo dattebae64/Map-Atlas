@@ -7,8 +7,23 @@ function normalized(path) {
 
 export function snowyMedia(list) {
   const listings=new Map(), trees=new Map();
+  function group(files) {
+    const groups=new Map();
+    for(const file of new Set(files)) {
+      if(!mediaFile.test(file)) continue;
+      const stem=normalized(file.split("/").pop()).replace(/\.[^.]+$/,"");
+      if(!groups.has(stem)) groups.set(stem,[]);
+      groups.get(stem).push(file);
+    }
+    return groups;
+  }
   function entries(dir) {
-    if(!listings.has(dir)) listings.set(dir,list(dir).catch(()=>({dirs:[],files:[]})));
+    if(!listings.has(dir)) listings.set(dir,list(dir)
+      .then(({dirs,files})=>({dirs,groups:group(files)}))
+      .catch(error=>{
+        listings.delete(dir);
+        return {dirs:[],groups:new Map(),error};
+      }));
     return listings.get(dir);
   }
   async function index(root) {
@@ -21,10 +36,9 @@ export function snowyMedia(list) {
       for(const child of listing.dirs) {
         if(child.startsWith(dir+"/") && !/\/packs$/i.test(child)) pending.push(child);
       }
-      for(const file of listing.files.filter(f=>mediaFile.test(f))) {
-        const stem=normalized(file.split("/").pop()).replace(/\.[^.]+$/,"");
+      for(const [stem,paths] of listing.groups) {
         if(!files.has(stem)) files.set(stem,[]);
-        files.get(stem).push(file);
+        files.get(stem).push(...paths);
       }
     }
     return files;
@@ -41,34 +55,44 @@ export function snowyMedia(list) {
     return matches[0];
   }
   return async function resolve(scene,row) {
-    const atlas="modules/map-atlas/Snowy", original="modules/"+row.snowyModule;
+    const original="modules/"+row.snowyModule;
     const roots=[row.root,original];
     async function lookup(path) {
+      const input=path;
       path=path.replace(/^\/(?=modules\/)/,"");
       const from=roots.find(root=>path.startsWith(root+"/"));
-      if(!from || !mediaFile.test(path)) return path;
+      if(!from || !mediaFile.test(path)) return input;
       const relative=path.slice(from.length+1);
       const name=normalized(relative.split("/").pop());
+      const stem=name.replace(/\.[^.]+$/,"");
+      let failure;
       for(const root of roots) {
         const dir=(root+"/"+relative).split("/").slice(0,-1).join("/");
-        const hit=choose((await entries(dir)).files,name);
+        const listing=await entries(dir);
+        if(root===row.root) failure=listing.error;
+        const hit=choose(listing.groups.get(stem)??[],name);
         if(hit) return hit;
       }
-      for(const root of [...roots,atlas]) {
+      for(const root of roots) {
         if(!trees.has(root)) trees.set(root,index(root));
         const files=await trees.get(root);
-        const hit=choose(files.get(name.replace(/\.[^.]+$/,""))??[],name);
+        const hit=choose(files.get(stem)??[],name);
         if(hit) return hit;
       }
+      if(failure) throw Error("Не удалось прочитать папку Snowy "+row.root+": "+failure.message);
       return null;
     }
     const copy=structuredClone(scene);
     async function visit(obj) {
       for(const [k,v] of Object.entries(obj)) {
-        if(typeof v==="string") {
+        if(typeof v==="string" && mediaFile.test(v)) {
+          if(k==="thumb") {
+            try {obj[k]=await lookup(v);} catch {delete obj[k];}
+            if(!obj[k]) delete obj[k];
+            continue;
+          }
           const path=await lookup(v);
           if(path!==null) obj[k]=path;
-          else if(k==="thumb") delete obj[k];
           else throw Error("Не найден файл Snowy «"+v.split("/").pop()+"». Проверь ресурсы в "+row.root+".");
         } else if(v && typeof v==="object") await visit(v);
       }

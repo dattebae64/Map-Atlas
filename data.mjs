@@ -1,3 +1,4 @@
+import {converted,decodeName,pathKey} from "./media-paths.mjs";
 export const ID = "map-atlas";
 export const videoFile = /\.(?:webm|mp4|m4v|ogv)(?:[?#].*)?$/i;
 export const mediaFile = /\.(?:webp|png|jpe?g|avif|webm|mp4|m4v|ogv)(?:[?#].*)?$/i;
@@ -7,7 +8,7 @@ export function isPack(manifest) {
     manifest.packs?.some(p => (p.type ?? p.entity) === "Scene");
 }
 export function titleOf(manifest) {
-  return manifest.title.replace(/^cze[\s_-]*(?:(?:and|&|n)[\s_-]*)?peku\s*[-–—:|]?\s*/i, "") || manifest.title;
+  return (manifest.title || manifest.id || manifest.name || "Без названия").replace(/^cze[\s_-]*(?:(?:and|&|n)[\s_-]*)?peku\s*[-–—:|]?\s*/i, "") || manifest.title;
 }
 export function unpack(text) {
   const records = new Map();
@@ -20,16 +21,17 @@ export function unpack(text) {
   }
   return [...records.values()];
 }
-const bg = s => s.levels?.[0]?.background?.src || s.background?.src || s.img;
+export const initial = s => s.levels?.find(l=>l._id===s.initialLevel) ?? s.levels?.[0];
+export const bg = s => initial(s)?.background?.src || s.background?.src || s.img;
 const rank = p => /original[_ -]day/i.test(p) ? 0 : /original[_ -]night/i.test(p) ? 1 : 2;
-const stem = p => decodeURIComponent(p.split("/").pop()).replace(/\.[^.]+$/, "");
+const stem = p => decodeName(p.split("/").pop()).replace(/\.[^.]+$/, "");
 export function variants(scenes, files, title) {
   const images = new Map();
   for (const scene of scenes) {
     const path = bg(scene);
     if (!path) continue;
-    const old = images.get(path);
-    if (!old || /\(copy\)$/i.test(old.name)) images.set(path, scene);
+    if(!images.has(path)) images.set(path,[]);
+    images.get(path).push(scene);
   }
   const paths = [...new Set([...images.keys(), ...files])].sort((a,b) => rank(a)-rank(b) || a.localeCompare(b));
   const names = paths.map(stem);
@@ -37,17 +39,18 @@ export function variants(scenes, files, title) {
   const prefix = (names[0] ?? "").split("_");
   prefix.pop();
   while (prefix.length && !names.every(n => n.startsWith(prefix.join("_") + "_"))) prefix.pop();
-  const base = images.get(paths.find(p => rank(p) === 0)) ?? scenes.find(s => s.name === title) ?? images.values().next().value;
-  return paths.map(path => {
-    const scene = images.get(path);
+  const base = images.get(paths.find(p => rank(p) === 0))?.[0] ?? scenes.find(s => s.name === title) ?? images.values().next().value?.[0];
+  return paths.flatMap(path => (images.get(path) ?? [null]).map((scene,i) => {
     let name = stem(path).slice(prefix.length ? prefix.join("_").length+1 : 0)
       .replace(/[_ -]Ungridded$/i,"").replaceAll("_"," ").replace(/([a-z])([A-Z])/g,"$1 $2");
-    const authorName = scene?.name.match(/\(([^()]+)\)$/)?.[1];
+    const authorName = scene?.name?.match(/\(([^()]+)\)$/)?.[1];
     const key = text => text.toLowerCase().replace(/[^a-z0-9]/g,"");
     const time = name.match(/ (Day|Night)$/i);
     if (authorName && time && key(authorName) === key(name.slice(0,-time[0].length))) name = authorName + time[0];
-    return {path, name: name || scene?.name || title, scene: scene ?? base, exact: !!scene};
-  });
+    const shared=images.get(path)?.length>1;
+    if(shared) name=(scene.name || name)+" · "+(i+1);
+    return {path,shared, name: name || scene?.name || title, scene: scene ?? base, exact: !!scene};
+  }));
 }
 export function normalizeWalls(walls) {
   for (const wall of walls ?? []) {
@@ -99,8 +102,8 @@ export function sceneData(variant, pack, size) {
     delete s.background;
     delete s.img;
   } else if(variant.path) {
-    s.levels[0].background ??= {};
-    s.levels[0].background.src=variant.path;
+    initial(s).background ??= {};
+    initial(s).background.src=variant.path;
   }
   if (typeof s.globalLight === "boolean") {
     s.environment ??= {};
@@ -112,6 +115,9 @@ export function sceneData(variant, pack, size) {
     s.fog.mode ??= s.fogExploration ? 1 : 0;
     delete s.fogExploration;
   }
+  s.flags[ID].levelId=initial(s)._id;
+  if(size.width && size.height) s.flags[ID].mediaSize={width:size.width,height:size.height};
+  if(variant.exact && variant.scene._id) s.flags[ID].sourceId=variant.scene._id;
   normalizeWalls(s.walls);
   for (const l of s.lights ?? []) {
     if (!l.config && l.dim != null) {
@@ -122,17 +128,56 @@ export function sceneData(variant, pack, size) {
   return s;
 }
 
-export async function repairImport(scene, variant, thumb) {
-  const level = scene.levels.find(l=>l.background.src===variant.path);
-  if (!level) throw Error("Фон этой сцены изменён после импорта. Выбери сцену с исходным фоном.");
-  if (!variant.scene.levels?.length) {
-    const changes = {};
-    for (const key of ["anchorX","anchorY"]) {
-      if (level.textures[key] === 0 && (variant.scene.background?.[key] ?? 0) === 0) {
-        changes["textures."+key] = 0.5;
-      }
+// A converted image can only replace a missing path when the stem is unique.
+export function matchImport(scenes,variant,options,pack,originalRoot) {
+  const path=pathKey(variant.path);
+  const matches=[];
+  for(const scene of scenes) {
+    const flag=scene.flags?.[ID] ?? scene.flags?.["czepeku-atlas"];
+    if(!flag?.path || ![pack.root,originalRoot].includes(flag.pack)) continue;
+    const old=flag.path.startsWith(flag.pack+"/") ? pack.root+flag.path.slice(flag.pack.length) : flag.path;
+    if(flag.sourceId && (!variant.exact || flag.sourceId!==variant.scene._id)) continue;
+    if(old!==variant.path && pathKey(old)!==path) {
+      if(!converted(old,variant.path)) continue;
+      if(options.some(v=>pathKey(v.path)===pathKey(old))) continue;
+      if(options.some(v=>v!==variant && converted(old,v.path) && (!flag.sourceId || v.scene._id===flag.sourceId)))
+        return {conflict:true};
     }
-    if (Object.keys(changes).length) await level.update(changes);
+    if(!flag.sourceId && variant.shared) return {conflict:true};
+    matches.push({scene,flag});
   }
-  await scene.update({thumb});
+  return matches.length>1 ? {conflict:true} : matches[0];
+}
+
+export function originalLevel(current,flag,path) {
+  const allowed=[flag.path,path].filter(Boolean).map(pathKey);
+  const levels=current.levels??[];
+  const matches=levels.filter(l=> (!flag.levelId || l._id===flag.levelId) &&
+    l.background?.src && allowed.includes(pathKey(l.background.src)));
+  if(matches.length!==1) throw Error("Фон изменён или уровень не определён. Пользовательские настройки сохранены.");
+  return matches[0];
+}
+
+export async function repairImport(match,variant,thumb,size,pack,relocate) {
+  const {scene,flag}=match;
+  const current=scene.toObject();
+  const level=originalLevel(current,flag,variant.path);
+  const oldSize=flag.mediaSize ?? current;
+  if(level.background.src!==variant.path &&
+     (oldSize.width!==size.width || oldSize.height!==size.height))
+    throw Error("Размер нового фона отличается. Замена отменена.");
+  // Only migrate assets owned by the legacy package after verifying the level.
+  const moved=flag.pack===pack.root ? structuredClone(current) : relocate(current,flag.pack,pack.root);
+  const target=moved.levels.find(l=>l._id===level._id);
+  target.background.src=variant.path;
+  if(!variant.scene.levels?.length) {
+    for(const key of ["anchorX","anchorY"]) {
+      if(target.textures?.[key]===0 && (variant.scene.background?.[key]??0)===0) target.textures[key]=0.5;
+    }
+  }
+  const next={...flag,levelId:level._id,path:variant.path,pack:pack.root,mediaSize:size};
+  if(variant.exact && variant.scene._id) next.sourceId=variant.scene._id;
+  moved.flags[ID]=next;
+  moved.thumb=thumb;
+  await scene.update(foundry.utils.diffObject(current,moved));
 }
