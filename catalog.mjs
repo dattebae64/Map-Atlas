@@ -1,0 +1,72 @@
+import {ID,mediaFile} from "./data.mjs";
+
+export const authors = [{name:"Czepeku",root:"modules/"+ID+"/Czepeku"},{name:"FA",root:"modules/"+ID+"/FA"},{name:"Snowy",root:"modules/"+ID+"/Snowy"}];
+
+export const snowyYears=new Map([
+  ["snowystar-year-1-content","Год 1"],
+  ["snowystar-2-years","Год 2"],
+  ["snowysmaps-year-3","Год 3"]
+]);
+
+export async function snowySections(author,list,readText) {
+  const groups=new Map([...snowyYears].map(([id,year])=>[year,author.root+"/"+id]));
+  let dirs;
+  try { ({dirs}=await list(author.root)); } catch { return groups; }
+  for(const root of dirs) {
+    const folder=root.split("/").pop();
+    let name=snowyYears.get(folder);
+    if(!name && /^\d{4}$/.test(folder)) name=folder;
+    if(!name) {
+      const {files}=await list(root);
+      if(files.includes(root+"/module.json")) {
+        const manifest=JSON.parse(await readText(root+"/module.json"));
+        name=snowyYears.get(manifest.id);
+      }
+    }
+    if(name) groups.set(name,root);
+  }
+  return groups;
+}
+
+export async function discoverLibrary(author, category, list, readText, sectionRoot=author.root+"/"+category) {
+  const packs=[];
+  const pending=[sectionRoot];
+  async function readDirectory(dir) {
+    const {files,dirs}=await list(dir);
+    if (files.some(p=>p.endsWith("/module.json")) || dirs.some(p=>p.endsWith("/packs"))) {
+      const manifest=JSON.parse(await readText(dir+"/module.json"));
+      if (manifest.packs?.some(p=>(p.type ?? p.entity)==="Scene")) {
+        packs.push({root:dir,manifest,category,indexed:files.includes(dir+"/map-atlas-scene-index.json")});
+        return;
+      }
+    }
+    const images=files.filter(f=>mediaFile.test(f));
+    if (author.name==="Snowy" && dir===sectionRoot) {
+      for(const image of images) {
+        const title=decodeURIComponent(image.split("/").pop()).replace(/\.[^.]+$/,"");
+        packs.push({root:image,title,images:[image],category});
+      }
+    } else if (images.length) {
+      const title=decodeURIComponent(dir.split("/").pop());
+      packs.push({root:dir,title,images,category});
+    }
+    pending.push(...dirs);
+  }
+  const errors=[];
+  for(let i=0;i<pending.length;) {
+    const batch=pending.slice(i,i+6);
+    i+=batch.length;
+    await Promise.all(batch.map(async dir=>{
+      try { await readDirectory(dir); } catch(e) { errors.push(dir+" — "+e.message); }
+    }));
+  }
+  return {packs,errors};
+}
+
+// Rewrite only asset paths belonging to this package, including embedded documents.
+export function relocate(value,from,to) {
+  if(typeof value==="string" && value.startsWith(from+"/")) return to+value.slice(from.length);
+  if(Array.isArray(value)) return value.map(v=>relocate(v,from,to));
+  if(value && typeof value==="object") return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,relocate(v,from,to)]));
+  return value;
+}

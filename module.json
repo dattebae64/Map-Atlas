@@ -1,0 +1,33 @@
+{
+  "id": "map-atlas",
+  "title": "Map Atlas",
+  "description": "Локальный каталог сцен и вариантов Czepeku, Forgotten Adventures и Snowy для мастера.",
+  "version": "1.12.2",
+  "compatibility": {
+    "minimum": "14",
+    "maximum": "14"
+  },
+  "authors": [
+    {
+      "name": "Codex"
+    }
+  ],
+  "esmodules": [
+    "atlas.mjs"
+  ],
+  "styles": [
+    "atlas.css"
+  ],
+  "relationships": {
+    "recommends": [
+      {
+        "id": "monks-active-tiles",
+        "type": "module"
+      },
+      {
+        "id": "tagger",
+        "type": "module"
+      }
+    ]
+  }
+}
