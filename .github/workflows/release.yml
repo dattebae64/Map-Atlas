@@ -1,0 +1,28 @@
+name: Package Map Atlas
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && github.event.repository.private
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate module
+        run: |
+          for f in *.mjs tests/*.mjs; do node --check "$f"; done
+          node --test tests/*.test.mjs
+          python3 .github/package.py
+      - name: Publish private release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(jq -er .version module.json)
+          notes=".github/releases/$version.md"
+          test -f "$notes"
+          printf '\nSHA-256 — `%s`.\n' "$(sha256sum map-atlas.zip | cut -d' ' -f1)" >> "$notes"
+          gh release create "v$version" map-atlas.zip --target "$GITHUB_SHA" --title "Map Atlas $version" --notes-file "$notes"
