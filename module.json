@@ -2,10 +2,10 @@
   "id": "map-atlas",
   "title": "Map Atlas",
   "description": "Локальный каталог сцен и вариантов Czepeku, Forgotten Adventures и Snowy для мастера.",
-  "version": "1.17.0",
+  "version": "1.18.0",
   "url": "https://github.com/dattebae64/Map-Atlas",
   "manifest": "https://github.com/dattebae64/Map-Atlas/releases/latest/download/module.json",
-  "download": "https://github.com/dattebae64/Map-Atlas/releases/download/v1.17.0/map-atlas-foundry.zip",
+  "download": "https://github.com/dattebae64/Map-Atlas/releases/download/v1.18.0/map-atlas-foundry.zip",
   "compatibility": {
     "minimum": "14",
     "maximum": "14"
@@ -19,7 +19,8 @@
     "atlas.mjs"
   ],
   "styles": [
-    "atlas.css"
+    "atlas.css",
+    "converter.css"
   ],
   "relationships": {
     "recommends": [

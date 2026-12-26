@@ -34,7 +34,7 @@ export function snowyMedia(list) {
       seen.add(dir);
       const listing=await entries(dir);
       for(const child of listing.dirs) {
-        if(child.startsWith(dir+"/") && !/\/packs$/i.test(child)) pending.push(child);
+        if(child.startsWith(dir+"/") && !/\/(?:packs|_vtt-converter-backup)$/i.test(child)) pending.push(child);
       }
       for(const [stem,paths] of listing.groups) {
         if(!files.has(stem)) files.set(stem,[]);

@@ -14,7 +14,7 @@ jobs:
           persist-credentials: false
       - name: Validate module
         run: |
-          for f in *.mjs tests/*.mjs; do node --check "$f"; done
+          for f in *.mjs vendor/*.mjs tests/*.mjs; do node --check "$f"; done
           node --test tests/*.test.mjs
           python3 .github/package.py
       - name: Publish Foundry manifest and archives
@@ -25,7 +25,8 @@ jobs:
           notes=".github/releases/$version.md"
           test -f "$notes"
           printf '\nSHA-256\n\n```text\n' >> "$notes"
-          sha256sum map-atlas.zip map-atlas-foundry.zip module.json >> "$notes"
+          sha256sum map-atlas.zip map-atlas-foundry.zip module.json vtt-media-converter.zip converter-module.json vtt-media-converter.html >> "$notes"
           printf '```\n' >> "$notes"
           gh release create "v$version" module.json map-atlas-foundry.zip map-atlas.zip \
+            converter-module.json vtt-media-converter.zip vtt-media-converter.html \
             --target "$GITHUB_SHA" --title "Map Atlas $version" --notes-file "$notes"

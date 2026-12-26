@@ -27,3 +27,5 @@ map-atlas-scene-index.json
 *.mov
 
 map-atlas-catalog.json
+
+/vtt-media-converter.html

@@ -3,7 +3,7 @@ import {videoFile} from "./data.mjs";
 import {pathKey,decodeName} from "./media-paths.mjs";
 
 const audio=/\.(?:ogg|mp3|wav|flac|m4a|opus)$/i;
-const asset=/\.(?:jpe?g|png|avif|webp|svg|gif|webm|mp4|m4v|ogv|ogg|mp3|wav|flac|m4a|opus)(?:[?#].*)?$/i;
+const asset=/\.(?:jpe?g|png|bmp|avif|webp|svg|gif|webm|mp4|m4v|ogv|mov|mkv|ogg|mp3|wav|flac|m4a|opus)(?:[?#].*)?$/i;
 const fields=new Set(["src","path","audiofile","texture","img","foreground","file","sound"]);
 
 export function mediaReferences(data) {

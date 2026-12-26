@@ -49,7 +49,7 @@ export async function discoverLibrary(author, category, list, readText, sectionR
       const title=decodeName(dir.split("/").pop());
       packs.push({root:dir,title,images,category});
     }
-    pending.push(...dirs);
+    pending.push(...dirs.filter(path=>!path.endsWith("/_vtt-converter-backup")));
   }
   const errors=[];
   for(let i=0;i<pending.length;) {

@@ -2,6 +2,7 @@ import {mapsRoot,samePack,ensureMapFolders} from "./library-paths.mjs";
 import {loadCatalog} from "./catalog-file.mjs";
 import {catalogDialog} from "./catalog-ui.mjs";
 import {registerFixPaths} from "./fix-paths.mjs";
+import {registerConverter} from "./converter-settings.mjs";
 import {variantGallery} from "./gallery.mjs";
 import {tagLibrary,matches,czeQuery,locationLinks} from "./czepeku.mjs";
 import {vistaLibrary,vistaOptions,resolveMarkers} from "./vista.mjs";
@@ -1283,4 +1284,5 @@ Hooks.on("renderSceneDirectory",(_app,html)=>{
 });
 const refreshCanvas=vistaNavigation({catalog:vistaCatalog,node,button});
 Hooks.once("init",registerFixPaths);
+Hooks.once("init",()=>{if(!game.settings.menus?.has("vtt-media-converter.converter")) registerConverter(ID);});
 Hooks.once("ready",()=>{ game.modules.get(ID).api = {open:openAtlas}; });

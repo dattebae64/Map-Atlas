@@ -1,8 +1,8 @@
 import {libraryPath,samePack} from "./library-paths.mjs";
 import {converted,decodeName,pathKey} from "./media-paths.mjs";
 export const ID = "map-atlas";
-export const videoFile = /\.(?:webm|mp4|m4v|ogv)(?:[?#].*)?$/i;
-export const mediaFile = /\.(?:webp|png|jpe?g|avif|webm|mp4|m4v|ogv)(?:[?#].*)?$/i;
+export const videoFile = /\.(?:webm|mp4|m4v|ogv|mov|mkv)(?:[?#].*)?$/i;
+export const mediaFile = /\.(?:webp|png|jpe?g|bmp|avif|webm|mp4|m4v|ogv|mov|mkv)(?:[?#].*)?$/i;
 const brand = /cze[\s_-]*(?:(?:and|&|n)[\s_-]*)?peku/i;
 export function isPack(manifest) {
   return brand.test([manifest.id, manifest.name, manifest.title, ...(manifest.authors ?? []).map(a => a.name ?? a)].join(" ")) &&

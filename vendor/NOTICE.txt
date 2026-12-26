@@ -1,0 +1,5 @@
+Mediabunny 1.66.8, Copyright (c) Vanilagy and contributors
+Unmodified browser bundle, distributed under the Mozilla Public License 2.0.
+See mediabunny-LICENSE.txt. The source for this exact release is available at
+https://registry.npmjs.org/mediabunny/-/mediabunny-1.66.8.tgz
+https://github.com/Vanilagy/mediabunny

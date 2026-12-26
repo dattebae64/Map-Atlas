@@ -2,7 +2,7 @@ import {libraryPath,oldRoot} from "./library-paths.mjs";
 import {bg, initial, ID} from "./data.mjs";
 import {faAsset, faRoot, prepareFaScene} from "./fa.mjs";
 import {mediaReferences} from "./diagnostic-media.mjs";
-import {decodeName, pathKey, imageKey} from "./media-paths.mjs";
+import {decodeName, pathKey, mediaKind, mediaStem} from "./media-paths.mjs";
 
 export const faModule="fa-battlemaps";
 const defaults="fa_battlemaps";
@@ -102,14 +102,13 @@ export function nativeImport(world,id) {
   });
 }
 
-// Keep exact references ahead of converted images. A trailing space before the
+// Keep exact references ahead of converted media. A trailing space before the
 // extension exists in some FA exports (Forest River B). Never guess between files.
-const image=/\.(?:webp|png|jpe?g|avif)$/i;
-const stem=path=>imageKey(path).trimEnd().toLowerCase();
+const stem=path=>mediaStem(path).trimEnd().toLowerCase();
 function lookup(files,path) {
   const exact=files.find(f=>pathKey(f)===pathKey(path));
-  if(exact || !image.test(path)) return exact;
-  const candidates=files.filter(f=>image.test(f) && stem(f)===stem(path));
+  if(exact || !mediaKind(path)) return exact;
+  const candidates=files.filter(f=>mediaKind(f)===mediaKind(path) && stem(f)===stem(path));
   if(candidates.length===1) return candidates[0];
 }
 

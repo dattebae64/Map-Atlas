@@ -30,8 +30,9 @@ with sync_playwright() as pw:
  paths=[json.load(open('scene-data/Snowy/snowystar-year-1-content/'+v['id']+'.json'))['levels'][0]['background']['src'].lstrip('/').replace('modules/','Atlas/Maps/Snowy/') for g in snow for v in g['variants']]
  js("""async paths=>{
  window.Hooks={on(){},once(n,f){f()}};
- window.mod={version:'1.17.0'};window.game={settings:{registerMenu(id,key,menu){
+ window.mod={version:'1.18.0'};window.game={settings:{registerMenu(id,key,menu){
   if(id==='map-atlas' && key==='fix-paths') window.fixMenu=menu;
+  if(id==='map-atlas' && key==='converter') window.converterMenu=menu;
  }},version:'14.test',user:{isGM:false},scenes:[],modules:{get:id=>id==='map-atlas'?mod:null}};
  window.ui={notifications:{info(){},warn(){}}};
  window.CONFIG={Scene:{documentClass:{async create(data){
@@ -114,7 +115,7 @@ with sync_playwright() as pw:
  page.locator('input[type=search]').fill('not-in-list')
  quick=diagnose()
  assert quick['summary']['scenes']==1 and quick['summary']['errors']==0, quick
- assert quick['atlas']=='1.17.0'
+ assert quick['atlas']=='1.18.0'
  deep=diagnose(deep=True)
  assert deep['scenes'][0]['mediaSize']==[100,100] and deep['summary']['ok']==1,deep
  js("ext='.png'")
@@ -354,6 +355,11 @@ with sync_playwright() as pw:
  print('FA: purchased copy suppresses badge and compendium reads, missing map keeps badge')
  click('Закрыть')
  page.wait_for_selector('#cp-atlas',state='detached')
+ assert js('window.converterMenu.restricted && converterMenu.label==="Конвертер"')
+ assert js("""async()=>{
+  const panel=await new converterMenu.type()._renderHTML();
+  return panel.querySelector('[name=quality]').value==='80' && panel.querySelector('[name=base]').value==='Atlas/Maps';
+ }""")
  assert js('window.fixMenu.restricted && fixMenu.label==="Fix Paths"')
  js("""async()=>{
   game.scenes=[{documentName:"Scene",name:"Previous",data:{levels:[{_id:"a",background:{src:"modules/map-atlas/Czepeku/Maps/Demo/Test.jpg"}}]},
