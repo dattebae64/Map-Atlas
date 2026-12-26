@@ -5,7 +5,7 @@ permissions:
   contents: write
 jobs:
   release:
-    if: github.ref == 'refs/heads/main' && github.event.repository.private
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -17,12 +17,15 @@ jobs:
           for f in *.mjs tests/*.mjs; do node --check "$f"; done
           node --test tests/*.test.mjs
           python3 .github/package.py
-      - name: Publish private release
+      - name: Publish Foundry manifest and archives
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           version=$(jq -er .version module.json)
           notes=".github/releases/$version.md"
           test -f "$notes"
-          printf '\nSHA-256 — `%s`.\n' "$(sha256sum map-atlas.zip | cut -d' ' -f1)" >> "$notes"
-          gh release create "v$version" map-atlas.zip --target "$GITHUB_SHA" --title "Map Atlas $version" --notes-file "$notes"
+          printf '\nSHA-256\n\n```text\n' >> "$notes"
+          sha256sum map-atlas.zip map-atlas-foundry.zip module.json >> "$notes"
+          printf '```\n' >> "$notes"
+          gh release create "v$version" module.json map-atlas-foundry.zip map-atlas.zip \
+            --target "$GITHUB_SHA" --title "Map Atlas $version" --notes-file "$notes"

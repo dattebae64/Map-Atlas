@@ -1,6 +1,10 @@
-Map Atlas 1.15.0 · Foundry VTT 14
+Map Atlas 1.15.1 · Foundry VTT 14
 
-Распакуй map-atlas в Data/modules, перезапусти Foundry и включи Map Atlas в мире. Ведущий открывает Atlas кнопкой в списке сцен или макросом game.modules.get("map-atlas").api.open(). При обновлении распакуй архив поверх существующей папки с коллекцией.
+В Foundry открой «Модули» → «Установить модуль» и вставь в поле Manifest URL
+https://github.com/dattebae64/Map-Atlas/releases/latest/download/module.json
+
+Перед обновлением скопируй свои коллекции за пределы Data/modules/map-atlas/. Установщик Foundry может заменить папку модуля вместе с картами. После обновления при необходимости верни коллекции.
+Для ручной установки распакуй map-atlas.zip в Data/modules/ и перезапусти Foundry. Включи Map Atlas в мире. Ведущий открывает Atlas кнопкой в списке сцен или макросом game.modules.get("map-atlas").api.open().
 
 Czepeku
 Помести каждый распакованный модуль целиком, с module.json, packs и изображениями, в Czepeku/Maps или Czepeku/Scenes. Для отдельных изображений и видео создай подпапку на набор. Из них Atlas создаёт сцены без авторских стен и света. Анимированные фоны поддерживают WebM, MP4, M4V и OGV.
