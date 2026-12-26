@@ -19,7 +19,7 @@ export function makeConverter({world,route="",atlas=false,resize=()=>{}}={}) {
   panel.className="vtt-converter";
   panel.innerHTML=[
     '<div class="vc-title"><strong>Конвертер</strong><span>WebP + WebM</span></div>',
-    '<p>Выбери папку на этом компьютере. Подпапки обрабатываются по очереди, без отправки файлов в сеть.</p>',
+    '<p>Выбери папку набора целиком или общую папку коллекции. Для модуля Czepeku в неё должны входить module.json, packs и карты.</p>',
     '<div class="vc-grid">',
     '<label><input type="checkbox" name="images" checked><span>Изображения <b>→ WebP</b><small>JPG, PNG, BMP, AVIF</small></span></label>',
     '<label><input type="checkbox" name="videos" checked><span>Видео <b>→ WebM</b><small>MP4, M4V, MOV, MKV, OGV</small></span></label>',
@@ -29,9 +29,9 @@ export function makeConverter({world,route="",atlas=false,resize=()=>{}}={}) {
     '<div class="vc-options">',
     '<label><input type="checkbox" name="backup" checked>Сохранить резервные копии медиа</label>',
     '<label><input type="checkbox" name="smaller">Заменять только при уменьшении размера</label>',
-    world ? '<label><input type="checkbox" name="world" checked>Обновить ссылки в текущем мире</label>' : "",
+    world ? '<label><input type="checkbox" name="world">Также обновить ссылки в текущем мире</label>' : "",
     '</div>',
-    '<p class="vc-hint">Будут заменены оригиналы и пути в JSON, текстовых DB, HTML и CSS. Копии изменённых текстов и changes.json сохраняются в '+backupName+'. Бинарные базы пропускаются.</p>',
+    '<p class="vc-hint">Конвертер заменит оригиналы и обновит пути в JSON, текстовых DB, HTML и CSS внутри выбранной папки. Копии изменённых текстов и changes.json сохраняются в '+backupName+'. Бинарные базы пропускаются.</p>',
     '<div class="vc-actions"><button type="button" class="vc-pick">Выбрать папку</button>',
     '<button type="button" class="vc-start" disabled>Конвертировать</button><button type="button" class="vc-stop" hidden>Остановить</button></div>',
     '<progress hidden></progress><div role="status"></div><pre hidden></pre>',
@@ -101,7 +101,9 @@ export function makeConverter({world,route="",atlas=false,resize=()=>{}}={}) {
         signal:controller.signal,progress:name=>show("Проверяю папку · "+name)});
       show(dir.name+" · К конвертации "+plan.jobs.length+" ("+sizeLabel(plan.bytes)+") · Текстовых файлов "+plan.texts.length+
         " · Пропущено "+plan.skipped.length+". Проверь путь от Data перед заменой.");
-      if(plan.binary.length) warn("Бинарных баз пропущено — "+plan.binary.length+". Вне Atlas их старые ссылки могут перестать работать.");
+      if(!plan.packages.length && dir.name.toLowerCase()==="maps")
+        warn("Если это папка с изображениями модуля, выбери папку уровнем выше, где лежат module.json и packs.");
+      if(plan.binary.length) warn("Бинарных баз пропущено — "+plan.binary.length+". Atlas ищет новое расширение при открытии сцены. Вне Atlas старые ссылки могут перестать работать.");
       for(const row of plan.skipped) warn(row);
       for(const row of plan.jobs.slice(0,8)) warn(row.path+" → "+row.target);
       if(plan.jobs.length>8) warn("… и ещё "+(plan.jobs.length-8));
@@ -114,10 +116,10 @@ export function makeConverter({world,route="",atlas=false,resize=()=>{}}={}) {
     try {path=dataPath(base.value);} catch(e) {return failure(e);}
     const backup=input("backup").checked,active=input("world")?.checked ? world : null;
     const message=[
-      "Заменить до "+plan.jobs.length+" файлов в папке «"+plan.root.name+"» и обновить ссылки для Data/"+path+"?",
+      "Заменить до "+plan.jobs.length+" файлов в папке «"+plan.root.name+"» и обновить ссылки в её файлах? Путь от Data — "+path+".",
       backup?"Для копий медиа понадобится до "+sizeLabel(plan.bytes)+" плюс место под новые файлы.":"Копии медиа отключены. Оригиналы будут удалены безвозвратно.",
       plan.binary.length?"Бинарные базы не изменятся. За пределами Atlas проверь ссылки в компендиумах.":"",
-      active?"Будет изменён текущий мир. Убедись, что есть его резервная копия.":"Чтобы обновить мир позже, используй changes.json в настройках конвертера.",
+      active?"Будет изменён текущий мир. Убедись, что есть его резервная копия.":"Изменятся только файлы в выбранной папке. Уже импортированные сцены сохранят прежние пути.",
       "Не изменяй папку и не закрывай окно во время работы."
     ].filter(Boolean).join("\n\n");
     if(!confirm(message)) return;
@@ -128,9 +130,11 @@ export function makeConverter({world,route="",atlas=false,resize=()=>{}}={}) {
       const r=await convertFolder(plan,{base:path,quality:quality.valueAsNumber,backup,smaller:input("smaller").checked,
         world:active,route,signal:controller.signal,progress,warn});
       show("Заменено "+r.removed+" из "+(plan.jobs.length+plan.skipped.length)+" · "+sizeLabel(r.before)+" → "+sizeLabel(r.after)+
-        " · Файлов со ссылками "+r.rewritten+(active?" · Документов мира "+r.documents:"")+
+        " · Файлов с обновлёнными ссылками "+r.rewritten+(active?" · Документов мира "+r.documents:"")+
         " · Пропущено "+(r.errors.length+plan.skipped.length));
       if(r.created) {
+        for(const file of r.referenceFiles.slice(0,8)) warn("Обновлены ссылки — "+file);
+        if(plan.binary.length) show(status.textContent+". Бинарных баз без изменений — "+plan.binary.length+". Atlas подберёт доступные файлы при чтении сцен");
         show(status.textContent+". Отчёт — "+r.backup+"/changes.json");
         if(atlas) show(status.textContent+". Открой Atlas заново. Если папка подключена с ПК, переподключи её и пересобери каталог.");
       }

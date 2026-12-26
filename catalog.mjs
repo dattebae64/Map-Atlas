@@ -64,7 +64,10 @@ export async function discoverLibrary(author, category, list, readText, sectionR
 
 // Rewrite only asset paths belonging to this package, including embedded documents.
 export function relocate(value,from,to) {
-  if(typeof value==="string" && value.startsWith(from+"/")) return to+value.slice(from.length);
+  if(typeof value==="string") {
+    const path=value.startsWith("/modules/") ? value.slice(1) : value;
+    return path.startsWith(from+"/") ? to+path.slice(from.length) : value;
+  }
   if(Array.isArray(value)) return value.map(v=>relocate(v,from,to));
   if(value && typeof value==="object") return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,relocate(v,from,to)]));
   return value;

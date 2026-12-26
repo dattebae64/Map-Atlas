@@ -46,6 +46,8 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
             }""")
         assert not errors, errors
         assert js("document.querySelector('[name=quality]').valueAsNumber")==80
+        if not standalone:
+            assert not page.locator("[name=world]").is_checked()
         js("""async data=>{
           const root=await navigator.storage.getDirectory();
           window.dir=await root.getDirectoryHandle("Maps",{create:true});
@@ -69,8 +71,13 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
           await write(maps,'Night.webp','existing');
           await write(maps,'Twin.png',png);
           await write(maps,'Twin.jpg',png);
-          await write(pack,'module.json',JSON.stringify({id:'demo',background:'maps/Day Map.png'}));
-          await write(pack,'data.db',JSON.stringify({_id:'1',img:'modules/demo/maps/Day Map.png',broken:'maps/broken.png'})+'\\r\\n');
+          window.packs=await pack.getDirectoryHandle('packs',{create:true});
+          window.binary=await packs.getDirectoryHandle('binary',{create:true});
+          await write(binary,'CURRENT','MANIFEST-000001');
+          await write(binary,'MANIFEST-000001','unchanged');
+          await write(binary,'000002.ldb','modules/demo/maps/Day Map.png');
+          await write(pack,'module.json',JSON.stringify({id:'demo',background:'maps/Day Map.png',packs:[{type:'Scene',path:'packs/maps.db'}]}));
+          await write(packs,'maps.db',JSON.stringify({_id:'1',img:'modules/demo/maps/Day Map.png',broken:'maps/broken.png'})+'\\r\\n');
           await write(dir,'scene.json',JSON.stringify({img:'Atlas/Maps/Pack/maps/Day%20Map.png',video:'Pack/maps/Day Map.mp4',other:'Other/Day Map.png'}));
         }""", base64.b64encode(clip.read_bytes()).decode())
         page.locator(".vc-pick").click()
@@ -83,6 +90,8 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         log = page.locator(".vtt-converter pre").text_content()
         print("Offline HTML" if standalone else "Foundry menu", status.inner_text(), log)
         assert "Заменено 2 из 6" in status.inner_text(), (status.inner_text(),log,errors)
+        assert "Обновлены ссылки — Pack/packs/maps.db" in log
+        assert "Бинарных баз без изменений — 1" in status.inner_text()
         assert js("""async()=>{
           const d=await dir.getDirectoryHandle('_vtt-converter-backup');
           const job=await d.getDirectoryHandle((await d.keys().next()).value);
@@ -90,12 +99,14 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
           const copy=await (await f.getDirectoryHandle('Pack')).getDirectoryHandle('maps');
           window.report=await (await read(job,'changes.json')).text();
           const scene=JSON.parse(await (await read(dir,'scene.json')).text());
-          const db=JSON.parse(await (await read(pack,'data.db')).text());
+          const manifest=JSON.parse(await (await read(pack,'module.json')).text());
+          const db=JSON.parse(await (await read(packs,'maps.db')).text());
           const image=await createImageBitmap(await read(maps,'Day Map.webp'));
           const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');
           ctx.drawImage(image,0,0);
           return image.width===128 && image.height===96 && ctx.getImageData(80,40,1,1).data[3]===0 &&
             scene.img.endsWith('Day%20Map.webp') && scene.video==='Pack/maps/Day Map.webm' && scene.other==='Other/Day Map.png' &&
+            manifest.background==='maps/Day Map.webp' && manifest.packs[0].path==='packs/maps.db' &&
             db.img==='modules/demo/maps/Day Map.webp' && db.broken==='maps/broken.png' &&
             (await read(copy,'Day Map.png.bak')).size===png.size && (await read(copy,'Day Map.mp4.bak')).size>500 &&
             JSON.parse(await (await read(f,'scene.json.bak')).text()).img.endsWith('.png') &&
@@ -103,7 +114,9 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
             await exists(maps,'broken.png') && !await exists(maps,'broken.webp') &&
             await exists(maps,'Twin.png') && await exists(maps,'Twin.jpg') && !await exists(maps,'Twin.webp') &&
             await exists(maps,'Night.jpg') && await (await read(maps,'Night.webp')).text()==='existing' &&
-            JSON.parse(report).files.length===2;
+            await (await read(binary,'000002.ldb')).text()==='modules/demo/maps/Day Map.png' &&
+            JSON.parse(report).referenceFiles.includes('Pack/packs/maps.db') &&
+            JSON.parse(report).binarySkipped[0]==='Pack/packs/binary/' && JSON.parse(report).files.length===2;
         }""")
         raw=js("async()=>btoa(String.fromCharCode(...new Uint8Array(await (await read(maps,'Day Map.webm')).arrayBuffer())))")
         webm=Path(temp)/"result.webm"
@@ -111,8 +124,7 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         streams=json.loads(subprocess.check_output(["ffprobe","-loglevel","error","-show_entries","stream=codec_name,width,height","-of","json",str(webm)]))["streams"]
         assert any(t=={"codec_name":"vp9","width":128,"height":96} for t in streams) and any(t["codec_name"]=="opus" for t in streams)
         if not standalone:
-            assert js("img") == "/vtt/Atlas/Maps/Pack/maps/Day%20Map.webp"
-            js("img=img.replace('.webp','.png')")
+            assert js("img") == "/vtt/Atlas/Maps/Pack/maps/Day%20Map.png"
             page.locator(".vc-report input").set_input_files({"name":"changes.json","mimeType":"application/json","buffer":js("report").encode()})
             page.wait_for_function("img.endsWith('.webp')")
             js("""async()=>{

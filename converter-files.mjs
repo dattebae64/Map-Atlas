@@ -178,6 +178,10 @@ async function runConversion(plan,{base,quality=80,backup=true,smaller=false,wor
       if(!same(row.saved,await row.output.getFile())) throw Error("Результат изменён — "+row.target);
     }
     signal.throwIfAborted();
+    // Record the planned metadata edits before committing them. These names
+    // also identify the original files in files/*.bak after an interruption.
+    report.referenceFiles=changed.map(row=>row.path);
+    report.binarySkipped=plan.binary;
     await saveCopy(copies,"changes.json",new Blob([JSON.stringify(report,null,2)]));
     signal.throwIfAborted();
     // From here on some records may point at the new files. On failure keep
@@ -196,6 +200,7 @@ async function runConversion(plan,{base,quality=80,backup=true,smaller=false,wor
       result.documents=await worldChanges(world,report,route,null,(i,n)=>progress("Обновление мира",i,n,"",true));
     }
     result.created=done.length;
+    result.referenceFiles=report.referenceFiles;
     for(const [i,row] of done.entries()) {
       progress("Замена оригиналов",i,done.length,row.path,true);
       try {

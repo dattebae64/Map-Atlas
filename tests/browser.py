@@ -30,7 +30,7 @@ with sync_playwright() as pw:
  paths=[json.load(open('scene-data/Snowy/snowystar-year-1-content/'+v['id']+'.json'))['levels'][0]['background']['src'].lstrip('/').replace('modules/','Atlas/Maps/Snowy/') for g in snow for v in g['variants']]
  js("""async paths=>{
  window.Hooks={on(){},once(n,f){f()}};
- window.mod={version:'1.18.0'};window.game={settings:{registerMenu(id,key,menu){
+ window.mod={version:'1.18.1'};window.game={settings:{registerMenu(id,key,menu){
   if(id==='map-atlas' && key==='fix-paths') window.fixMenu=menu;
   if(id==='map-atlas' && key==='converter') window.converterMenu=menu;
  }},version:'14.test',user:{isGM:false},scenes:[],modules:{get:id=>id==='map-atlas'?mod:null}};
@@ -115,7 +115,7 @@ with sync_playwright() as pw:
  page.locator('input[type=search]').fill('not-in-list')
  quick=diagnose()
  assert quick['summary']['scenes']==1 and quick['summary']['errors']==0, quick
- assert quick['atlas']=='1.18.0'
+ assert quick['atlas']=='1.18.1'
  deep=diagnose(deep=True)
  assert deep['scenes'][0]['mediaSize']==[100,100] and deep['summary']['ok']==1,deep
  js("ext='.png'")
@@ -358,7 +358,8 @@ with sync_playwright() as pw:
  assert js('window.converterMenu.restricted && converterMenu.label==="Конвертер"')
  assert js("""async()=>{
   const panel=await new converterMenu.type()._renderHTML();
-  return panel.querySelector('[name=quality]').value==='80' && panel.querySelector('[name=base]').value==='Atlas/Maps';
+  return panel.querySelector('[name=quality]').value==='80' && panel.querySelector('[name=base]').value==='Atlas/Maps'
+    && !panel.querySelector('[name=world]').checked;
  }""")
  assert js('window.fixMenu.restricted && fixMenu.label==="Fix Paths"')
  js("""async()=>{

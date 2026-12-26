@@ -28,7 +28,7 @@ with sync_playwright() as pw:
     js("""async()=>{
       window.events={};
       window.Hooks={on:(name,fn)=>{events[name]=fn},once:(name,fn)=>fn()};
-      window.mod={version:"1.18.0"};
+      window.mod={version:"1.18.1"};
       window.game={settings:{registerMenu(){}},version:"14.test",user:{isGM:true},folders:[],scenes:[],modules:{get:()=>mod}};
       game.scenes.get=id=>game.scenes.find(s=>s.id===id);
       window.ui={notifications:{info(){},warn(){}}};
