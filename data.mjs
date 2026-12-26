@@ -1,3 +1,4 @@
+import {libraryPath,samePack} from "./library-paths.mjs";
 import {converted,decodeName,pathKey} from "./media-paths.mjs";
 export const ID = "map-atlas";
 export const videoFile = /\.(?:webm|mp4|m4v|ogv)(?:[?#].*)?$/i;
@@ -162,8 +163,8 @@ export function matchImport(scenes,variant,options,pack,originalRoot) {
   const matches=[];
   for(const scene of scenes) {
     const flag=scene.flags?.[ID] ?? scene.flags?.["czepeku-atlas"];
-    if(!flag?.path || ![pack.root,originalRoot].includes(flag.pack)) continue;
-    const old=flag.path.startsWith(flag.pack+"/") ? pack.root+flag.path.slice(flag.pack.length) : flag.path;
+    if(!flag?.path || !flag.pack || (!samePack(flag.pack,pack.root) && flag.pack!==originalRoot)) continue;
+    const old=flag.path.startsWith(flag.pack+"/") ? pack.root+flag.path.slice(flag.pack.length) : libraryPath(flag.path);
     if(flag.sourceId && (!variant.exact || flag.sourceId!==variant.scene._id)) continue;
     if(old!==variant.path && pathKey(old)!==path) {
       if(!converted(old,variant.path)) continue;
@@ -178,7 +179,7 @@ export function matchImport(scenes,variant,options,pack,originalRoot) {
 }
 
 export function originalLevel(current,flag,path) {
-  const allowed=[flag.path,path].filter(Boolean).map(pathKey);
+  const allowed=[flag.path,libraryPath(flag.path),path].filter(Boolean).map(pathKey);
   const levels=current.levels??[];
   const matches=levels.filter(l=> (!flag.levelId || l._id===flag.levelId) &&
     l.background?.src && allowed.includes(pathKey(l.background.src)));
@@ -191,7 +192,7 @@ export async function repairImport(match,variant,thumb,size,pack,relocate) {
   const current=scene.toObject();
   const level=originalLevel(current,flag,variant.path);
   const oldSize=flag.mediaSize ?? current;
-  if(level.background.src!==variant.path &&
+  if(libraryPath(level.background.src)!==variant.path &&
      (oldSize.width!==size.width || oldSize.height!==size.height))
     throw Error("Размер нового фона отличается. Замена отменена.");
   // Only migrate assets owned by the legacy package after verifying the level.

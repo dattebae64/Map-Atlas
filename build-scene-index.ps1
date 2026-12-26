@@ -2,7 +2,9 @@
 $ErrorActionPreference = 'Stop'
 $failed = 0
 $built = 0
-foreach ($manifest in Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'Czepeku') -Filter module.json -File -Recurse) {
+$dataRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$collection = Join-Path $dataRoot 'Atlas\Maps\Czepeku'
+foreach ($manifest in Get-ChildItem -LiteralPath $collection -Filter module.json -File -Recurse) {
     $temp = $null
     try {
         $root = $manifest.DirectoryName

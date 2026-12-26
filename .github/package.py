@@ -6,15 +6,12 @@ import zipfile
 
 paths = subprocess.check_output(["git", "ls-files", "-z"]).decode().split("\0")
 runtime = {"module.json", "README.txt", "atlas.css", "Build-Scene-Index.cmd", "build-scene-index.ps1"}
-directories = ["Czepeku/Maps/", "Czepeku/Scenes/", "FA/fa_battlemaps/Maps/", "FA/fa-battlemaps/images/"]
 for name in paths:
     if name.endswith(".mjs") and "/" not in name:
         runtime.add(name)
-    if name.startswith(("scene-data/", "FA/")) and name.endswith(".json"):
+    if name == "FA/index.json" or (name.startswith(("scene-data/", "FA/catalog/")) and name.endswith(".json")):
         json.loads(Path(name).read_bytes())
         runtime.add(name)
-    if name.startswith("scene-data/Snowy/") and name.endswith("/groups.json"):
-        directories.append("Snowy/" + Path(name).parent.name + "/maps/")
 
 manifest = json.loads(Path("module.json").read_bytes())
 repository = "https://github.com/dattebae64/Map-Atlas"
@@ -30,8 +27,6 @@ def package(filename, prefix):
     with zipfile.ZipFile(filename, "x", zipfile.ZIP_DEFLATED) as archive:
         for name in sorted(runtime):
             archive.write(name, prefix + name)
-        for folder in directories:
-            archive.writestr(prefix + folder, b"")
     with zipfile.ZipFile(filename) as archive:
         for name in runtime:
             if archive.read(prefix + name) != Path(name).read_bytes():

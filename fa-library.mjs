@@ -1,3 +1,4 @@
+import {libraryPath,oldRoot} from "./library-paths.mjs";
 import {bg, initial, ID} from "./data.mjs";
 import {faAsset, faRoot, prepareFaScene} from "./fa.mjs";
 import {mediaReferences} from "./diagnostic-media.mjs";
@@ -15,7 +16,7 @@ function safePath(path) {
 export function faDownloadPath(game) {
   try {
     const path=game.settings.get(faModule,"download-path").replaceAll("\\","/").replace(/^\/+|\/+$/g,"");
-    if(safePath(path)) return path;
+    if(safePath(path) && path!==oldRoot && !path.startsWith(oldRoot+"/")) return path;
   } catch { /* FA is optional. */ }
   return defaults;
 }
@@ -137,7 +138,7 @@ export function faLayerRepairs(current,{raw,data,verified}) {
     const original=raw[key]?.find(o=>o._id===id)?.[field]?.src;
     const before=current[key]?.find(o=>o._id===id)?.[field]?.src;
     if(!original || !before || pathKey(before)===pathKey(src)) continue;
-    if(![original,faAsset(original)].some(path=>pathKey(path)===pathKey(before))) continue;
+    if(![original,faAsset(original)].some(path=>pathKey(path)===pathKey(libraryPath(before)))) continue;
     patches[key].push({_id:id,[field+".src"]:src});
   }
   return patches;

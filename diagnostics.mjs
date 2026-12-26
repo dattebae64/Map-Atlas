@@ -1,3 +1,4 @@
+import {samePack} from "./library-paths.mjs";
 import {ID,bg,baseChoices,withBase,sceneData,matchImport,originalLevel} from "./data.mjs";
 import {prepareFaScene,faAsset} from "./fa.mjs";
 import {faLayers,faLayerRepairs,nativeImport} from "./fa-library.mjs";
@@ -176,7 +177,7 @@ export async function diagnose(ctx) {
           if(match?.conflict) issue("warning","duplicate_import");
           existing=match?.scene;
         } else if(!group) {
-          const matches=world.filter(doc=>doc.flags?.[ID]?.pack===pack.root && doc.flags[ID].sourceId===variant.id);
+          const matches=world.filter(doc=>samePack(doc.flags?.[ID]?.pack,pack.root) && doc.flags[ID].sourceId===variant.id);
           if(matches.length>1) issue("warning","duplicate_import");
           else existing=matches[0];
         }

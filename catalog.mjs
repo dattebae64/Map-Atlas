@@ -1,13 +1,10 @@
 import {decodeName} from "./media-paths.mjs";
-import {ID,mediaFile} from "./data.mjs";
+import {mediaFile} from "./data.mjs";
 
-export const authors = [{name:"Czepeku",root:"modules/"+ID+"/Czepeku"},{name:"FA",root:"modules/"+ID+"/FA"},{name:"Snowy",root:"modules/"+ID+"/Snowy"}];
+import {mapsRoot,snowyYears} from "./library-paths.mjs";
+export {snowyYears};
 
-export const snowyYears=new Map([
-  ["snowystar-year-1-content","Год 1"],
-  ["snowystar-2-years","Год 2"],
-  ["snowysmaps-year-3","Год 3"]
-]);
+export const authors = ["Czepeku","FA","Snowy"].map(name=>({name,root:mapsRoot+"/"+name}));
 
 export async function snowySections(author,list,readText,errors=[]) {
   const groups=new Map([...snowyYears].map(([id,year])=>[year,author.root+"/"+id]));

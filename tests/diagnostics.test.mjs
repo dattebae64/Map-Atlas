@@ -47,8 +47,8 @@ test("FA: validate preview, linked assets and index without changing source",asy
   const paths=[];
   const r=await diagnose({...ctx(),packs:[{fa:true,id:"a",name:"one",title:"one",root:"s",preview:"fa_battlemaps/Maps/p.webp",tiles:2}],
     json:async()=>raw,probe:p=>{paths.push(p);return {};}});
-  assert.ok(paths.includes("modules/map-atlas/FA/fa_battlemaps/Maps/p.webp"));
-  assert.ok(paths.includes("modules/map-atlas/FA/fa_battlemaps/Maps/t.webp"));
+  assert.ok(paths.includes("Atlas/Maps/FA/fa_battlemaps/Maps/p.webp"));
+  assert.ok(paths.includes("Atlas/Maps/FA/fa_battlemaps/Maps/t.webp"));
   assert.equal(raw._id,"a");
   assert.equal(r.scenes[0].issues[0].code,"index_mismatch");
 });

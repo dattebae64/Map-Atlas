@@ -6,7 +6,7 @@ import {snowyMedia} from "../snowy-media.mjs";
 import {reconcileMedia,pathKey} from "../media-paths.mjs";
 import {indexDirectory} from "../folder.mjs";
 
-const root="modules/map-atlas/Czepeku/Maps/Pack";
+const root="Atlas/Maps/Czepeku/Maps/Pack";
 const pack={root,title:"Pack"};
 const path=root+"/maps/Day.webp",old=root+"/maps/Day.jpg";
 const scene={name:"Day",_id:"a",background:{src:old}};
@@ -86,8 +86,9 @@ test("legacy deletions, walls, local connection never stores the media file itse
   const walls=[{move:1,sense:2}];
   normalizeWalls(walls);
   assert.equal(walls[0].sight,20);
-  const index=await indexDirectory([{webkitRelativePath:"map-atlas/Czepeku/Maps/a/test.webp"}]);
+  const index=await indexDirectory([{webkitRelativePath:"Maps/Czepeku/Maps/a/test.webp"}]);
   assert.deepEqual([...index.values()],[null]);
+  assert.ok(index.has("Atlas/Maps/Czepeku/Maps/a/test.webp"));
 });
 
 test("Snowy: retry a failed directory and use indexed media",async()=>{

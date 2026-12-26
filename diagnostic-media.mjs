@@ -1,3 +1,4 @@
+import {mapsRoot} from "./library-paths.mjs";
 import {videoFile} from "./data.mjs";
 import {pathKey,decodeName} from "./media-paths.mjs";
 
@@ -29,7 +30,7 @@ export function label(value) {
 function localPath(value,faDirectory) {
   const path=value.replace(/^\/(?!\/)/,"").split(/[?#]/)[0];
   const fa=faDirectory && (pathKey(path).startsWith(pathKey(faDirectory)+"/") || path.startsWith("fa_battlemaps/"));
-  if(!fa && !/^(?:modules|systems|icons|sounds|canvas|assets|worlds)\//.test(path)) return null;
+  if(!fa && !path.startsWith(mapsRoot+"/") && !/^(?:modules|systems|icons|sounds|canvas|assets|worlds)\//.test(path)) return null;
   if(path.split("/").some(part=>/^(\.{1,2})$|[\\/:\x00-\x1f]/.test(decodeName(part)))) return null;
   return path;
 }

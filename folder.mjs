@@ -1,10 +1,11 @@
+import {mapsRoot,libraryPath} from "./library-paths.mjs";
 // Store pack data and media paths. Foundry serves the artwork.
 import {mediaFile} from "./data.mjs";
 let session;
 
 export async function indexDirectory(files) {
-  if (!files.length || files.some(f=>!f.webkitRelativePath.startsWith("map-atlas/"))) throw Error("Выбери папку map-atlas.");
-  files=files.filter(f=>/^map-atlas\/(?:Czepeku\/(?:Maps|Scenes)|Snowy\/[^/]+)\//.test(f.webkitRelativePath));
+  if (!files.length || files.some(f=>!f.webkitRelativePath.startsWith("Maps/"))) throw Error("Выбери папку Data/"+mapsRoot+".");
+  files=files.filter(f=>/^Maps\/(?:Czepeku\/(?:Maps|Scenes)|Snowy\/[^/]+)\//.test(f.webkitRelativePath));
   const manifests = new Map();
   for (const f of files) {
     const parts = f.webkitRelativePath.split("/");
@@ -20,15 +21,16 @@ export async function indexDirectory(files) {
   const index = new Map();
   for (const f of files) {
     const key=f.webkitRelativePath;
-    if (mediaFile.test(key)) {index.set(key,null); continue;}
+    const target=mapsRoot+key.slice("Maps".length);
+    if (mediaFile.test(key)) {index.set(target,null); continue;}
     let root=key.slice(0,key.lastIndexOf("/"));
     while (root.includes("/") && !manifests.has(root)) root=root.slice(0,root.lastIndexOf("/"));
     const packs=manifests.get(root);
     if (!packs) continue;
     const path=key.slice(root.length+1);
-    if (path==="module.json" || packs.some(p=>path===p || path.startsWith(p+"/") || (/\.db$/i.test(p) && path.startsWith(p.slice(0,-3)+"/")))) index.set(key,f);
+    if (path==="module.json" || packs.some(p=>path===p || path.startsWith(p+"/") || (/\.db$/i.test(p) && path.startsWith(p.slice(0,-3)+"/")))) index.set(target,f);
   }
-  if (!index.size) throw Error("Добавь набор в папку автора внутри map-atlas.");
+  if (!index.size) throw Error("Добавь набор в папку автора внутри Data/"+mapsRoot+".");
   return index;
 }
 
@@ -67,7 +69,12 @@ export async function rememberedFolder() {
       const cursor = tx.objectStore("files").openCursor();
       cursor.onsuccess = ()=>{
         const row = cursor.result;
-        if (row) { files.set(row.key,row.value); row.continue(); }
+        if (row) {
+          // Reuse cached compendiums from 1.15.1 without overwriting the old cache.
+          const key=row.key.startsWith("map-atlas/") ? libraryPath("modules/"+row.key) : row.key;
+          if(key.startsWith(mapsRoot+"/")) files.set(key,row.value);
+          row.continue();
+        }
       };
       tx.oncomplete = ()=>resolve(files);
       tx.onabort = ()=>reject(tx.error);

@@ -1,3 +1,4 @@
+import {mapsRoot} from "./library-paths.mjs";
 import {labels,matches,tagCounts,czeQuery} from "./czepeku.mjs";
 
 export function tagControls({dialog,aside,node,button,changed}) {
@@ -105,7 +106,7 @@ export function tagControls({dialog,aside,node,button,changed}) {
       for(const [t,n] of top) node("small",String(n),chip(items,t,()=>toggle(t)));
       button("Все теги",box,show);
     }
-    node("p","Выбери набор слева. Новые файлы добавляй в Czepeku/"+section+"/ и нажимай «Обновить».",box);
+    node("p","Выбери набор слева. Новые файлы добавляй в Data/"+mapsRoot+"/Czepeku/"+section+"/ и нажимай «Обновить».",box);
   }
   function renderTags(parent,list) {
     parent.replaceChildren();
@@ -114,7 +115,7 @@ export function tagControls({dialog,aside,node,button,changed}) {
     parent.hidden=!list.length;
   }
   function catalogPage(main,pack,query) {
-    node("p","Нет локально · Для предпросмотра и импорта добавь свой набор в Czepeku/"+section+"/ и нажми «Обновить».",main);
+    node("p","Нет локально · Для предпросмотра и импорта добавь свой набор в Data/"+mapsRoot+"/Czepeku/"+section+"/ и нажми «Обновить».",main);
     const link=node("a","Открыть на сайте Czepeku ↗",main);
     link.href="https://www.czepeku.com/fantasy/"+section.toLowerCase()+"/"+encodeURIComponent(pack.reference.slug);
     link.target="_blank";

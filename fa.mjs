@@ -1,3 +1,4 @@
+import {mapsRoot} from "./library-paths.mjs";
 import {ID,normalizeWalls} from "./data.mjs";
 
 export const faRoot = "modules/"+ID+"/FA";
@@ -5,7 +6,7 @@ export function faAsset(value) {
   if(typeof value!=="string") return value;
   return value.replace(/(^|[\s"'(=])(?:modules\/fa-battlemaps\/|fa_battlemaps\/)/g, (match,leader)=>{
     const prefix=match.slice(leader.length);
-    return leader+faRoot+"/"+(prefix==="fa_battlemaps/" ? "fa_battlemaps/" : "fa-battlemaps/");
+    return leader+mapsRoot+"/FA/"+(prefix==="fa_battlemaps/" ? "fa_battlemaps/" : "fa-battlemaps/");
   });
 }
 function moveAssets(value,resolve) {

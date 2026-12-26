@@ -1,3 +1,5 @@
+import {mapsRoot,samePack,ensureMapFolders} from "./library-paths.mjs";
+import {registerFixPaths} from "./fix-paths.mjs";
 import {variantGallery} from "./gallery.mjs";
 import {tagLibrary,matches,czeQuery} from "./czepeku.mjs";
 import {tagControls} from "./cze-ui.mjs";
@@ -106,14 +108,14 @@ function openAtlas() {
     } catch(e) {status.textContent="Не удалось очистить хранилище: "+e.message;}
   });
   forget.hidden=true;
-  connectFolder.title="Выбери Data/modules/map-atlas на компьютере хоста";
+  connectFolder.title="Выбери Data/"+mapsRoot+" на компьютере хоста";
   button("Закрыть",head,()=>{if(!importing) dialog.close();});
   const picker = node("input","",head);
   picker.type = "file";
   picker.webkitdirectory = true;
   picker.hidden = true;
   picker.onchange = () => {if (picker.files.length) scan(Array.from(picker.files)); picker.value = "";};
-  localButton.title = "Открыть папку Map Atlas в файловом менеджере Foundry";
+  localButton.title = "Открыть Data/"+mapsRoot+" в файловом менеджере Foundry";
   let author=authors[0];
   const bar=node("div","",dialog);
   bar.className="cp-bar";
@@ -276,7 +278,7 @@ function openAtlas() {
   }
   search.oninput = startSearch;
   async function openFoundryFolder() {
-    const root="modules/"+ID;
+    const root=mapsRoot;
     let selection;
     function resume() {
       if(!dialog.isConnected || dialog.open) return;
@@ -316,6 +318,7 @@ function openAtlas() {
     }
   }
   let readFa,czeIndex;
+  let foldersReady;
   let resolveSnowyMedia=snowyMedia(libraryList);
   const pendingNames=items=>{
     const ids=new Set(items.flatMap(item=>item.paths.map(path=>path.split(".")[1])));
@@ -349,6 +352,14 @@ function openAtlas() {
     let warning = "";
     const sectionErrors=[];
     try {
+      try {
+        foldersReady??=ensureMapFolders(foundry.applications.apps.FilePicker);
+        await foldersReady;
+      } catch {
+        foldersReady=null;
+        warning=" · Проверь права на папки или создай Data/"+mapsRoot+" вручную.";
+      }
+      if(ticket!==epoch) return;
       if(!fa) {
         if (Array.isArray(files)) {
           localFiles = await indexDirectory(files);
@@ -366,7 +377,7 @@ function openAtlas() {
         drawSections(years);
         if(!category) {
           count.textContent="Карт · 0";
-          node("p","Распакуй годовые модули в map-atlas/Snowy/ и нажми «Обновить».",main);
+          node("p","Распакуй годовые модули в Data/"+mapsRoot+"/Snowy/ и нажми «Обновить».",main);
           status.textContent="";
           return;
         }
@@ -442,13 +453,13 @@ function openAtlas() {
         node("p","Выбери карту в списке. Встроенный каталог и файлы из папки Atlas остаются доступны.",main);
         faDownloader(main);
       }
-      else node("p",packs.length ? "Выбери карту в списке." : "Добавь набор в map-atlas/"+author.name+"/"+category+" и нажми «Обновить».",main);
+      else node("p",packs.length ? "Выбери карту в списке." : "Добавь набор в Data/"+mapsRoot+"/"+author.name+"/"+category+" и нажми «Обновить».",main);
       if(Array.isArray(files) && !errors.length) status.textContent="Папка подключена"+warning;
     } catch(e) {
       if(ticket!==epoch) return;
       filters.init(null);
       scanErrors=[{code:"catalog_unavailable",status:e.status}];
-      count.textContent="Каталог недоступен"; packs = []; status.textContent = "Ошибка сканирования: "+e.message+(fa ? "" : " · На компьютере хоста можно выбрать папку map-atlas вручную.");
+      count.textContent="Каталог недоступен"; packs = []; status.textContent = "Ошибка сканирования: "+e.message+(fa ? "" : " · На компьютере хоста можно выбрать папку Data/"+mapsRoot+" вручную.");
     } finally {
       if(ticket===epoch) {
         aside.inert=false;
@@ -467,7 +478,7 @@ function openAtlas() {
     if(localFiles && !tree) {
       tree=new Map();
       for(const key of localFiles.keys()) {
-        let child="modules/"+key, isFile=true;
+        let child=key, isFile=true;
         let slash=child.lastIndexOf("/");
         while(slash>0) {
           const parent=child.slice(0,slash);
@@ -493,20 +504,20 @@ function openAtlas() {
   const deniedPacks=new Set();
   async function readPackFile(path) {
     const key=path.slice(0,path.lastIndexOf("/"));
-    const message="Foundry закрыл доступ к файлам компендиума. Нажми «Подключить папку с ПК» и выбери папку map-atlas.";
+    const message="Foundry закрыл доступ к файлам компендиума. Нажми «Подключить папку с ПК» и выбери папку Data/"+mapsRoot+".";
     if(deniedPacks.has(key)) throw Object.assign(Error(message),{status:403});
     try{return await responseFor(path);}catch(e){
       if(e.status!==403) throw e;
       deniedPacks.add(key);throw Object.assign(Error(message),{status:403});
     }
   }
-  function hasLocalPack(path) { return localFiles?.has(path.replace(/^modules\//,"")+"/module.json"); }
+  function hasLocalPack(path) { return localFiles?.has(path+"/module.json"); }
   async function fileText(path) {
-    const file=localFiles?.get(path.replace(/^modules\//,""));
+    const file=localFiles?.get(path);
     return file ? file.text() : (await (/\.db$/i.test(path)?readPackFile(path):responseFor(path))).text();
   }
   async function fileBytes(path) {
-    const file=localFiles?.get(path.replace(/^modules\//,""));
+    const file=localFiles?.get(path);
     const source=file ?? await readPackFile(path);
     return new Uint8Array(await source.arrayBuffer());
   }
@@ -754,7 +765,7 @@ function openAtlas() {
       }
       // The original 1.0.2 archive ships a LevelDB which some hosts cannot serve.
       if(pack.manifest.id==="czepeku-67-beached-kraken" && pack.manifest.version==="1.0.2" && path==="packs/maps.db" &&
-          !localFiles?.has(pack.root.replace(/^modules\//,"")+"/packs/maps/CURRENT")) {
+          !localFiles?.has(pack.root+"/packs/maps/CURRENT")) {
         const exported=await responseFor("modules/"+ID+"/scene-data/czepeku-67-beached-kraken-1.0.2.json");
         scenes.push(...await exported.json());
         continue;
@@ -762,13 +773,13 @@ function openAtlas() {
       const declared=pack.root+"/"+path;
       const legacy=/\.db$/i.test(path);
       const dir=legacy ? declared.slice(0,-3) : declared.replace(/\/$/,"");
-      const localKey=dir.replace(/^modules\//,"");
+
       if(hasLocalPack(pack.root)) {
-        const legacyFile=legacy && localFiles.get(declared.replace(/^modules\//,""));
-        if(legacyFile && !localFiles.has(localKey+"/CURRENT")) {
+        const legacyFile=legacy && localFiles.get(declared);
+        if(legacyFile && !localFiles.has(dir+"/CURRENT")) {
           scenes.push(...unpack(await legacyFile.text()));
         } else {
-          const prefix=localKey+"/";
+          const prefix=dir+"/";
           const names=Array.from(localFiles.keys()).filter(key=>key.startsWith(prefix)).map(key=>key.slice(prefix.length));
           const read=async name=>{
             const file=localFiles.get(prefix+name);
@@ -779,9 +790,9 @@ function openAtlas() {
         }
         continue;
       }
-      if(legacy && !localFiles?.has(localKey+"/CURRENT")) {
+      if(legacy && !localFiles?.has(dir+"/CURRENT")) {
         let useDirectory=false;
-        if(!localFiles?.has(declared.replace(/^modules\//,""))) {
+        if(!localFiles?.has(declared)) {
           try {
             const parent=await browse(dir.slice(0,dir.lastIndexOf("/")));
             if(parent.dirs.includes(dir)) {
@@ -795,8 +806,8 @@ function openAtlas() {
         }
       }
       let names=[];
-      if (localFiles?.has(localKey+"/CURRENT")) {
-        names=[...localFiles.keys()].filter(k=>k.startsWith(localKey+"/")).map(k=>k.split("/").pop());
+      if (localFiles?.has(dir+"/CURRENT")) {
+        names=[...localFiles.keys()].filter(k=>k.startsWith(dir+"/")).map(k=>k.split("/").pop());
       } else {
         try { names=(await browse(dir)).files.map(k=>k.split("/").pop()); }
         catch { /* CURRENT and MANIFEST identify the required files. */ }
@@ -843,7 +854,7 @@ function openAtlas() {
     }
     node("p","Стены: "+(scene.walls?.length ?? 0)+" · Источники света: "+(scene.lights?.length ?? 0),content);
     if(Math.max(scene.width,scene.height)>16384) node("p","Большая карта. Проверь поддержку текстур свыше 16 384 пикселей.",content);
-    const matches=()=>game.scenes.filter(s=>s.flags?.[ID]?.pack===pack.root && s.flags[ID].sourceId===pack.sourceId);
+    const matches=()=>game.scenes.filter(s=>samePack(s.flags?.[ID]?.pack,pack.root) && s.flags[ID].sourceId===pack.sourceId);
     const existing=()=>matches()[0];
     const action=button("Импорт",heading,async()=>{
       if(importing) return;
@@ -867,7 +878,7 @@ function openAtlas() {
           const flag=current.flags[ID];
           if(!background) throw Error("Нет исходного фона для исправления.");
           const level=originalLevel(current,flag,background);
-          const update={["flags."+ID+".path"]:background,["flags."+ID+".levelId"]:level._id};
+          const update={["flags."+ID+".pack"]:pack.root,["flags."+ID+".path"]:background,["flags."+ID+".levelId"]:level._id};
           if(level.background.src!==background) {
             level.background.src=background;
             update.levels=current.levels;
@@ -1087,4 +1098,5 @@ Hooks.on("renderSceneDirectory",(_app,html)=>{
   b.className = "cp-open";
   target.prepend(b);
 });
+Hooks.once("init",registerFixPaths);
 Hooks.once("ready",()=>{ game.modules.get(ID).api = {open:openAtlas}; });
