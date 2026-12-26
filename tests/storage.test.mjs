@@ -31,9 +31,14 @@ test("bundled map settings stay in the module, all three collections live in Use
     {webkitRelativePath:"Maps/"+map+"/module.json",text:async()=>JSON.stringify({packs:[{type:"Scene",path:"packs/x.db"}]})},
     {webkitRelativePath:"Maps/"+map+"/packs/x.db"},
     {webkitRelativePath:"Maps/"+year+"/snow.png"},
+    {webkitRelativePath:"Maps/"+tree},
+    {webkitRelativePath:"Maps/"+sound},
+    {webkitRelativePath:"Maps/FA/fa_battlemaps/module.json"},
     {webkitRelativePath:"Maps/secrets.json"}
   ]);
-  assert.deepEqual([...local.keys()],[file,map+"/module.json",map+"/packs/x.db",year+"/snow.png"].map(p=>root+p));
+  assert.deepEqual([...local.keys()],[file,map+"/module.json",map+"/packs/x.db",year+"/snow.png",tree,sound].map(p=>root+p));
+  assert.equal(local.get(root+tree),null);
+  assert.equal(local.get(root+sound),null);
   await assert.rejects(indexDirectory([{webkitRelativePath:"map-atlas/"+file}]),/Data\/Atlas\/Maps/);
 });
 

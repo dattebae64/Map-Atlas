@@ -20,6 +20,7 @@ with sync_playwright() as pw:
   if path.endswith('denied.jpg'):return r.fulfill(status=403)
   if path.endswith('invalid.jpg'):return r.fulfill(body='not a JPEG',content_type='image/jpeg')
   if path.endswith('Test.png'):return r.fulfill(status=404)
+  if path.endswith('/fa_foresttown/Maps/BG.png'):return r.fulfill(body='<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"></svg>',content_type='image/svg+xml')
   if path.startswith(('FA/','Atlas/Maps/FA/')):return r.fulfill(status=404)
   return r.fulfill(body='<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"></svg>',content_type='image/svg+xml')
  page.route('**/*',route)
@@ -29,7 +30,7 @@ with sync_playwright() as pw:
  paths=[json.load(open('scene-data/Snowy/snowystar-year-1-content/'+v['id']+'.json'))['levels'][0]['background']['src'].lstrip('/').replace('modules/','Atlas/Maps/Snowy/') for g in snow for v in g['variants']]
  js("""async paths=>{
  window.Hooks={on(){},once(n,f){f()}};
- window.mod={version:'1.16.0'};window.game={settings:{registerMenu(id,key,menu){
+ window.mod={version:'1.17.0'};window.game={settings:{registerMenu(id,key,menu){
   if(id==='map-atlas' && key==='fix-paths') window.fixMenu=menu;
  }},version:'14.test',user:{isGM:false},scenes:[],modules:{get:id=>id==='map-atlas'?mod:null}};
  window.ui={notifications:{info(){},warn(){}}};
@@ -113,7 +114,7 @@ with sync_playwright() as pw:
  page.locator('input[type=search]').fill('not-in-list')
  quick=diagnose()
  assert quick['summary']['scenes']==1 and quick['summary']['errors']==0, quick
- assert quick['atlas']=='1.16.0'
+ assert quick['atlas']=='1.17.0'
  deep=diagnose(deep=True)
  assert deep['scenes'][0]['mediaSize']==[100,100] and deep['summary']['ok']==1,deep
  js("ext='.png'")
@@ -157,6 +158,61 @@ with sync_playwright() as pw:
  assert mixed['summary']['errors']==0 and mixed['summary']['warnings']==2,mixed
  print('Base selection, background-only import, retry and HTTP diagnosis OK')
  print('Diagnostics: filtered list, deep decode, cancellation, JSON download OK')
+ # Simulate Foundry hosting the saved file. Count directory and pack requests
+ # across a complete Atlas close/reopen, then force a live preview and rebuild.
+ js("""()=>{
+   const picker=foundry.applications.apps.FilePicker;
+   const browse=picker.browse, original=window.fetch;
+   const root="Atlas/Maps", maps=root+"/Czepeku/Maps", path=root+"/map-atlas-catalog.json";
+   window.requests=[];window.dirs=[];window.uploads=0;
+   picker.upload=async (src,dir,file)=>{
+     if(src!=="data" || dir!==root || dir+"/"+file.name!==path) throw Error("wrong catalog location");
+     window.saved=await file.text(); uploads++; return {path};
+   };
+   picker.browse=async(s,p)=>{
+     dirs.push(p);
+     if(p===root) return {dirs:[],files:window.saved?[path]:[]};
+     const result=await browse(s,p);
+     if(p===maps && !uploads) result.dirs.push(...Array.from({length:500},(_,i)=>maps+"/Pack-"+i));
+     if(p.startsWith(maps+"/Pack-")) result.files=Array.from({length:20},(_,i)=>p+"/Forest_Pass_Original_Day_"+i+".webp");
+     return result;
+   };
+   window.fetch=async (url,options)=>{
+     if(url==="/"+path) return new Response(window.saved);
+     if(url.startsWith("/Atlas/")) requests.push(url);
+     return original(url,options);
+   };
+   window.restore=()=>{picker.browse=browse;window.fetch=original};
+ }""")
+ click('Каталог')
+ click('Создать каталог')
+ page.wait_for_selector('.cp-catalog p:text("Каталог сохранён")',timeout=15000)
+ assert js("uploads===1 && !saved.includes('walls') && JSON.parse(saved).sections.Maps.length===501")
+ click('Готово')
+ page.wait_for_selector('.cp-catalog-on')
+ click('Закрыть')
+ page.wait_for_selector('#cp-atlas',state='detached')
+ js("dirs.length=0;requests.length=0;mod.api.open()")
+ page.wait_for_selector('.cp-catalog-on')
+ page.get_by_role('searchbox').fill('brothel original night')
+ page.wait_for_selector('nav button:text("Mixed")')
+ page.wait_for_timeout(350)
+ assert js("dirs.length===1 && dirs[0]==='Atlas/Maps' && requests.length===0")
+ print('Catalog: 501 packs, 10,003 variants, one root listing on reopen, zero compendium fetches during search')
+ click('Mixed')
+ page.wait_for_selector('.cp-strip button')
+ assert js("requests.some(url=>url.endsWith('map-atlas-scene-index.json'))")
+ click('Обновить')
+ click('Пересобрать каталог')
+ page.wait_for_selector('.cp-catalog p:text("Каталог сохранён")')
+ assert js("uploads===2 && JSON.parse(saved).sections.Maps.length===1")
+ js("restore()")
+ click('Готово')
+ page.wait_for_selector('.cp-catalog',state='detached')
+ click('Каталог')
+ click('Сканировать без каталога')
+ page.wait_for_selector('.cp-catalog-on',state='detached')
+ page.get_by_role('searchbox').fill('')
  # Test the tagged gallery with a partial collection and enough variants to scroll.
  js("""()=>{
  const root='Atlas/Maps/Czepeku/Maps',pack=root+'/Forest%20Pass';
@@ -209,6 +265,31 @@ with sync_playwright() as pw:
  assert page.locator('nav button').count()==219
  print('Czepeku tags, catalog, zoomed navigation, variant search and gallery import OK')
  js("""()=>{
+   const base='Atlas/Maps/Czepeku/';
+   const sets=['Maps/Blacksmith%20Interior','Maps/Blacksmith%20Secret%20Grotto','Maps/Village%20Blacksmith','Scenes/Village%20Blacksmith'];
+   foundry.applications.apps.FilePicker.browse=async(_,p)=>({
+     dirs:sets.map(s=>base+s).filter(d=>d.slice(0,d.lastIndexOf('/'))===p),
+     files:sets.includes(p.slice(base.length))?[p+'/Original_Day.jpg']:[]
+   });
+ }""")
+ tab('Maps');click('Обновить')
+ page.get_by_role('searchbox').fill('Interior')
+ page.locator('nav button:visible').first.click()
+ def linked(name):
+  page.locator('.cp-related').get_by_role('button',name=name,exact=True).click()
+ linked('Blacksmith Secret Grotto')
+ assert page.get_by_role('searchbox').input_value()==''
+ page.wait_for_selector('main h3:text("Blacksmith Secret Grotto")')
+ linked('Village Blacksmith')
+ linked('Сцена · Village Blacksmith')
+ page.wait_for_selector('main img[src*="/Scenes/"]')
+ linked('Карта · Village Blacksmith')
+ page.wait_for_selector('main img[src*="/Maps/Village"]')
+ linked('Blacksmith Interior')
+ page.wait_for_selector('main img[src*="Blacksmith%20Interior"]')
+ assert js('game.scenes.length===6')
+ print('Czepeku: Blacksmith Interior, Secret Grotto, Village Blacksmith, illustration and back OK')
+ js("""()=>{
  const get=game.modules.get;
  game.modules.get=id=>id==='fa-battlemaps'?{active:true,version:'1.2.37'}:get(id);
  game.settings={get:()=> 'Custom/FA'};
@@ -247,6 +328,30 @@ with sync_playwright() as pw:
  page.wait_for_selector('main p:text("Открыто файлов 2 из 2")')
  assert 'меняется прозрачность' in page.locator('main p[role=status]').inner_text()
  print('FA module index, download directory, foreground, individual tree, duplicate guard OK')
+ # Same source ID in an enabled compendium and local FA collection.
+ js("""row=>{
+   const comp=game.packs.get('fa-battlemaps.maps'),index=comp.getIndex,getDoc=comp.getDocument;
+   window.paidReads=0;
+   comp.getIndex=async()=>[...await index(),{_id:row.id,name:'FA subscription copy'}];
+   comp.getDocument=async id=>{if(id===row.id){paidReads++;throw Error('unexpected FA read')}return getDoc(id)};
+   const media='Atlas/Maps/FA/'+row.preview.replace('.webp','.png');
+   const original=foundry.applications.apps.FilePicker.browse;
+   foundry.applications.apps.FilePicker.browse=async(s,p)=>{
+     if(!media.startsWith(p+'/'))return original(s,p);
+     const end=media.indexOf('/',p.length+1);
+     return end===-1?{dirs:[],files:[media]}:{dirs:[media.slice(0,end)],files:[]};
+   };
+ }""",next(r for r in json.load(open('FA/index.json')) if r['name']=='Forest Town [35x35]'))
+ click('Обновить')
+ page.wait_for_selector('nav button.cp-fa-module')
+ assert page.locator('nav button.cp-fa-module').count()==1
+ assert page.locator('nav button.cp-fa-module').inner_text()=='FA Demo'
+ click('Forest Town [35x35]')
+ page.wait_for_selector('main p:text("Локальные файлы")')
+ assert 'fa_foresttown/Maps/BG.png' in page.locator('main img').get_attribute('src')
+ assert js('paidReads===0')
+ assert page.locator('nav button.cp-fa-module').count()==1
+ print('FA: purchased copy suppresses badge and compendium reads, missing map keeps badge')
  click('Закрыть')
  page.wait_for_selector('#cp-atlas',state='detached')
  assert js('window.fixMenu.restricted && fixMenu.label==="Fix Paths"')

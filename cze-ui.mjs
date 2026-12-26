@@ -91,6 +91,11 @@ export function tagControls({dialog,aside,node,button,changed}) {
     section=category;
     draw();
   }
+  function reveal(pack) {
+    if(!inScope(pack)) scope.selectedIndex=1;
+    tags.length=0;
+    draw();
+  }
   function home(main) {
     const packs=scoped();
     const local=library.packs.filter(p=>!p.missing).length;
@@ -135,5 +140,5 @@ export function tagControls({dialog,aside,node,button,changed}) {
       renderTags(node("div","",variants),v.tags);
     }
   }
-  return {tags,init,inScope,get showAll(){return scope.selectedIndex!==0;},home,catalogPage,renderTags,get library(){return library;}};
+  return {tags,init,reveal,inScope,get showAll(){return scope.selectedIndex!==0;},home,catalogPage,renderTags,get library(){return library;}};
 }

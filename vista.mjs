@@ -33,6 +33,7 @@ export async function resolveMarkers(rows,read) {
         const choices=[];
         for(const job of point.targets) {
           if(job.pack.images) choices.push(...job.pack.images.map(path=>({path,name:stem(path)})));
+          else if(job.pack.hints) choices.push(...job.pack.hints);
           else try {
             for(const {path,name} of await read(job.pack)) choices.push({path,name});
           } catch { /* Leave a generic marker if the pack needs reconnecting. */ }
@@ -66,7 +67,13 @@ function loosePacks(pack,rows) {
   return [...groups.values()];
 }
 
-export function vistaLibrary(vistas,index,sections) {
+export function vistaLibrary(vistas,index,sections,related) {
+  // Include only directly linked maps at the original author's pin.
+  const neighbors=new Map();
+  for(const vista of vistas) for(const {map} of vista.locations) {
+    if(!neighbors.has(map)) neighbors.set(map,(related?.("Maps",map)??[])
+      .filter(r=>r.section==="Maps").map(r=>r.slug));
+  }
   const libraries={};
   for(const section of ["Maps","Scenes"]) {
     const source=sections[section].filter(p=>!p.missing);
@@ -78,7 +85,7 @@ export function vistaLibrary(vistas,index,sections) {
       loose.push(...extra.filter(p=>p.images));
     }
     const rows=index[section].filter(r=>vistas.some(v=>section==="Scenes" && v.slug===r.slug ||
-      v.locations.some(l=>r.slug===(section==="Maps" ? l.map : l.scene))));
+      v.locations.some(l=>section==="Maps" ? (l.map===r.slug || neighbors.get(l.map).includes(r.slug)) : l.scene===r.slug)));
     const packs=[...local.map(p=>({...p})),...loose.flatMap(p=>loosePacks(p,rows))];
     libraries[section]=tagLibrary(index,section,packs);
   }
@@ -106,6 +113,13 @@ export function vistaLibrary(vistas,index,sections) {
     const points=vista.locations.map((loc,i)=>{
       const title=members("Maps",loc.map)[0].reference.title;
       const targets=[...group("Maps",loc.map),...group("Scenes",loc.scene)];
+      for(const slug of neighbors.get(loc.map)) {
+        for(const job of group("Maps",slug)) {
+          job.via??=[];
+          if(!job.via.includes(loc.map)) job.via.push(loc.map);
+          targets.push(job);
+        }
+      }
       return {...loc,number:i+1,title,targets};
     });
     return {title:vista.title,root:"vista:"+vista.slug,vista,jobs,overview,points,facets,missing:!jobs.length};
@@ -196,6 +210,7 @@ export async function importVista(row,{world,Folder,Scene,read,probe,progress,si
         data.thumb=media.thumb;
         data.folder=await destination(job,main);
         data.flags[ID].vista={slug,title,section,group:job.slug,primary:main,variant:v.name};
+        if(job.via) data.flags[ID].vista.via=[...job.via];
         if(main) data.name="Vista · "+title;
         const created=await Scene.create(data,{keepEmbeddedIds:true});
         if(!created) throw Error("Foundry отменил создание сцены.");

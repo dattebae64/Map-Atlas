@@ -25,3 +25,5 @@ map-atlas-scene-index.json
 *.m4v
 *.ogv
 *.mov
+
+map-atlas-catalog.json

@@ -146,3 +146,13 @@
 .cp-vista-hud .cp-vista-menu strong {display:block;text-transform:capitalize;line-height:28px}
 .cp-vista-hud .cp-vista-menu button:first-child {float:right;margin:0 0 6px 10px;width:auto}
 .cp-vista-hud .cp-vista-menu button:hover,.cp-vista-hud .cp-vista-bar:hover {background:#474130}
+
+#cp-atlas .cp-catalog-on::before {content:"✓";color:var(--gold);margin-right:5px}
+#cp-atlas .cp-catalog p[role=status] {color:var(--gold)}
+@media(max-width:1020px) {#cp-atlas header {flex-wrap:wrap;gap:6px;padding:8px 12px}}
+
+#cp-atlas .cp-related {display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:4px 0 12px}
+#cp-atlas .cp-related span {font-size:13px;color:var(--muted);margin-right:4px}
+#cp-atlas .cp-related button {border-radius:5px;border-color:#646452;background:#343a32;color:#ffe0ae;font-size:13px;min-height:26px;padding:4px 9px}
+#cp-atlas .cp-related .cp-absent {background:transparent;color:var(--muted);border-style:dashed}
+#cp-atlas .cp-related .cp-absent::before {content:"○";margin-right:5px}

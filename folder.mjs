@@ -5,12 +5,12 @@ let session;
 
 export async function indexDirectory(files) {
   if (!files.length || files.some(f=>!f.webkitRelativePath.startsWith("Maps/"))) throw Error("Выбери папку Data/"+mapsRoot+".");
-  files=files.filter(f=>/^Maps\/(?:Czepeku\/(?:Maps|Scenes|Vista)|Snowy\/[^/]+)\//.test(f.webkitRelativePath));
+  files=files.filter(f=>/^Maps\/(?:Czepeku\/(?:Maps|Scenes|Vista)|Snowy\/[^/]+|FA\/(?:fa_battlemaps|fa-battlemaps))\//.test(f.webkitRelativePath));
   const manifests = new Map();
   for (const f of files) {
     const parts = f.webkitRelativePath.split("/");
     const root=parts.slice(0,-1).join("/");
-    if (parts.at(-1)!=="module.json") continue;
+    if (parts[1]==="FA" || parts.at(-1)!=="module.json") continue;
     try {
       const m = JSON.parse(await f.text());
       if (Array.isArray(m.packs)) manifests.set(root, m.packs.filter(p=>(p.type ?? p.entity)==="Scene")
@@ -22,7 +22,11 @@ export async function indexDirectory(files) {
   for (const f of files) {
     const key=f.webkitRelativePath;
     const target=mapsRoot+key.slice("Maps".length);
-    if (mediaFile.test(key)) {index.set(target,null); continue;}
+    if (mediaFile.test(key) || (key.startsWith("Maps/FA/") && /\.(?:ogg|mp3|wav|flac|m4a|opus|svg|gif)$/i.test(key))) {
+      index.set(target,null);
+      continue;
+    }
+    if(key.startsWith("Maps/FA/")) continue;
     let root=key.slice(0,key.lastIndexOf("/"));
     while (root.includes("/") && !manifests.has(root)) root=root.slice(0,root.lastIndexOf("/"));
     const packs=manifests.get(root);
@@ -59,6 +63,21 @@ export async function rememberFolder(index) {
     });
   } finally { db.close(); }
 }
+// With a saved catalog the header only needs to know whether a PC folder
+// is attached. Defer loading the actual cached files until an asset is opened.
+export async function hasRememberedFolder() {
+  if(session) return true;
+  let db;
+  try {
+    db=await openDatabase();
+    return await new Promise((resolve,reject)=>{
+      const request=db.transaction("files").objectStore("files").count();
+      request.onsuccess=()=>resolve(request.result>0);
+      request.onerror=()=>reject(request.error);
+    });
+  } catch { return false; }
+  finally { db?.close(); }
+}
 export async function rememberedFolder() {
   if (session) return session;
   let db;
@@ -66,17 +85,17 @@ export async function rememberedFolder() {
     db = await openDatabase();
     const index = await new Promise((resolve,reject)=>{
       const files = new Map(), tx = db.transaction("files");
-      const cursor = tx.objectStore("files").openCursor();
-      cursor.onsuccess = ()=>{
-        const row = cursor.result;
-        if (row) {
-          // Reuse cached compendiums from 1.15.1 without overwriting the old cache.
-          const key=row.key.startsWith("map-atlas/") ? libraryPath("modules/"+row.key) : row.key;
-          if(key.startsWith(mapsRoot+"/")) files.set(key,row.value);
-          row.continue();
+      // Both requests share key order and transaction. A cursor would require
+      // one browser callback per image, even though its value is only null.
+      const store=tx.objectStore("files");
+      const keys=store.getAllKeys(),values=store.getAll();
+      tx.oncomplete=()=>{
+        for(const [i,path] of keys.result.entries()) {
+          const key=path.startsWith("map-atlas/") ? libraryPath("modules/"+path) : path;
+          if(key.startsWith(mapsRoot+"/")) files.set(key,values.result[i]);
         }
+        resolve(files);
       };
-      tx.oncomplete = ()=>resolve(files);
       tx.onabort = ()=>reject(tx.error);
     });
     if (index.size && !session) session=index;

@@ -1,7 +1,9 @@
 import {mapsRoot,samePack,ensureMapFolders} from "./library-paths.mjs";
+import {loadCatalog} from "./catalog-file.mjs";
+import {catalogDialog} from "./catalog-ui.mjs";
 import {registerFixPaths} from "./fix-paths.mjs";
 import {variantGallery} from "./gallery.mjs";
-import {tagLibrary,matches,czeQuery} from "./czepeku.mjs";
+import {tagLibrary,matches,czeQuery,locationLinks} from "./czepeku.mjs";
 import {vistaLibrary,vistaOptions,resolveMarkers} from "./vista.mjs";
 import {showVista} from "./vista-ui.mjs";
 import {vistaNavigation} from "./vista-canvas.mjs";
@@ -14,11 +16,11 @@ import {reconcileMedia} from "./media-paths.mjs";
 import {enableViewer} from "./viewer.mjs";
 import {ID, bg, originalLevel, matchImport, titleOf, mediaFile, videoFile, unpack, variants, baseChoices, withBase, sceneData, repairImport} from "./data.mjs";
 
-import {indexDirectory,forgetFolder,rememberFolder,rememberedFolder} from "./folder.mjs";
+import {indexDirectory,forgetFolder,rememberFolder,rememberedFolder,hasRememberedFolder} from "./folder.mjs";
 import {readLevelScenes} from "./leveldb.mjs";
 
 import {faRoot} from "./fa.mjs";
-import {faModule,faCatalog,faDownloadPath,faReader,faLayers,faLayerRepairs,inspectFaLayers,nativeImport} from "./fa-library.mjs";
+import {faModule,faCatalog,moduleBadge,faDownloadPath,faReader,faLayers,faLayerRepairs,inspectFaLayers,nativeImport} from "./fa-library.mjs";
 import {authors,discoverLibrary,relocate,snowySections,snowyYears} from "./catalog.mjs";
 
 const browse = path => foundry.applications.apps.FilePicker.browse("data", path);
@@ -117,14 +119,18 @@ function openAtlas() {
   dialog.id = "cp-atlas";
   const head = node("header","",dialog);
   node("h2","Map Atlas",head);
-  const refresh = button("Обновить",head,()=>scan(null,true));
+  let snapshot,openingCatalog;
+  const catalogJSON=async path=>(await responseFor(path)).json();
+  const refresh = button("Обновить",head,()=>snapshot && author.name!=="FA" ? manageCatalog() : scan(null,true));
+  const manage=button("Каталог",head,manageCatalog);
+  manage.setAttribute("aria-label","Каталог");
   const localButton = button("Папки Foundry",head,openFoundryFolder);
   const connectFolder=button("Подключить папку с ПК",head,()=>picker.click());
   const forget=button("Забыть папку",head,async()=>{
     if(importing || !confirm("Удалить сохранённую копию данных Atlas из браузера? Исходные файлы останутся на диске.")) return;
     try {
       await forgetFolder();
-      localFiles=undefined;
+      localFiles=loadingFolder=linkedFolder=undefined;
       catalogs.clear();
       await scan(null,true);
     } catch(e) {status.textContent="Не удалось очистить хранилище: "+e.message;}
@@ -219,6 +225,13 @@ function openAtlas() {
   const status = node("footer","",dialog);
   status.setAttribute("role","status");
   let packs = [], selected, localFiles, epoch = 0;
+  let linkedFolder,loadingFolder;
+  async function loadLinkedFolder() {
+    if(!linkedFolder || localFiles) return;
+    loadingFolder??=rememberedFolder();
+    const files=await loadingFolder;
+    if(linkedFolder) localFiles??=files;
+  }
   let scanErrors=[];
   const check=button("Диагностика вкладки",bar,()=>{
     if(importing || !game.user.isGM || dialog.querySelector(".cp-check")) return;
@@ -231,7 +244,7 @@ function openAtlas() {
     }
     diagnosticDialog(dialog,{
       onClose:()=>{if(dialog.open && (search.value.trim() || filters.tags.length)) startSearch();},
-      packs:[...new Set(packs.filter(p=>!p.missing).flatMap(p=>p.vista ? p.jobs.map(j=>j.pack) : [p]))],scanErrors,
+      packs:[...new Set(packs.filter(p=>!p.missing).flatMap(p=>p.vista ? p.jobs.map(j=>j.pack) : [p.annualPack??p]))],scanErrors,
       readFa,faDirectory:author.name==="FA" ? faDownloadPath(game) : undefined,
       info:{atlas:game.modules.get(ID).version,foundry:game.version,system:game.system?.id,
         author:author.name,section:author.name==="FA" ? null : category,modules},
@@ -243,7 +256,7 @@ function openAtlas() {
   let ignoreNextClose=false;
   dialog.addEventListener("close",()=>{
     if(ignoreNextClose) { ignoreNextClose=false; return; }
-    stopSearch(); epoch++; clearPreview(); dialog.remove();
+    scanning?.abort(); stopSearch(); epoch++; clearPreview(); dialog.remove();
   });
   dialog.addEventListener("cancel",event=>{if(importing) event.preventDefault();});
   dialog.showModal();
@@ -269,7 +282,7 @@ function openAtlas() {
   function startSearch() {
     stopSearch();
     const query=search.value.trim();
-    const pending=query || filters.tags.length ? packs.filter(pack=>!pack.missing && (!filters.library || filters.inScope(pack)) && !pack.vista && !pack.fa && !pack.snowyModule && !pack.scene && !variantNames.has(pack)) : [];
+    const pending=!snapshot && (query || filters.tags.length) ? packs.filter(pack=>!pack.missing && (!filters.library || filters.inScope(pack)) && !pack.vista && !pack.fa && !pack.snowyModule && !pack.scene && !variantNames.has(pack)) : [];
     if(pending.length) {
       indexing=true;
       const generation=searchGeneration;
@@ -340,7 +353,44 @@ function openAtlas() {
       status.textContent="Не удалось открыть папку Map Atlas: "+e.message;
     }
   }
-  let readFa,czeIndex;
+  let readFa,czeIndex,related,scanning;
+  const faList=path=>path.startsWith(mapsRoot+"/FA/") ? libraryList(path) : browse(path);
+  async function followLocation({section,slug}) {
+    if(importing || !game.user.isGM || author.name!=="Czepeku") return;
+    if(category!==section) {
+      category=section;
+      const expected=epoch+1;
+      await scan();
+      if(expected!==epoch || !dialog.open) return;
+    }
+    const target=packs.find(p=>p.reference?.slug===slug);
+    if(!target) return;
+    if(!visible(target)) {
+      search.value="";
+      filters.reveal(target);
+      startSearch();
+    }
+    list.children[packs.indexOf(target)]?.scrollIntoView({block:"nearest"});
+    return load(target);
+  }
+  function relatedLocations(pack) {
+    if(!related || !pack.reference || author.name!=="Czepeku") return;
+    const links=related(category,pack.reference.slug);
+    if(!links.length) return;
+    const group=node("div","",main);
+    group.className="cp-related";
+    node("span","Связанные локации",group);
+    for(const link of links) {
+      const prefix=link.section===category ? "" : link.section==="Maps" ? "Карта · " : "Сцена · ";
+      const b=button(prefix+link.title,group,()=>followLocation(link));
+      const known=link.section===category ? packs : catalogs.get(author.root+"/"+link.section)?.packs;
+      const target=known?.find(p=>p.reference?.slug===link.slug);
+      if(target?.missing) {
+        b.className="cp-absent";
+        b.title="Нет локально · Открыть в каталоге";
+      }
+    }
+  }
   let foldersReady;
   let resolveSnowyMedia=snowyMedia(libraryList);
   const pendingNames=items=>{
@@ -348,10 +398,23 @@ function openAtlas() {
     return [...ids].map(id=>packs.find(p=>p.id===id)?.title ?? id).join(", ");
   };
   const readVista=pack=>vistaOptions(pack,readOnce,libraryList);
+  function manageCatalog() {
+    if(importing || !game.user.isGM || dialog.querySelector(".cp-check")) return;
+    stopSearch();
+    filterList();
+    catalogDialog({dialog,node,button,current:snapshot,picker:foundry.applications.apps.FilePicker,
+      json:catalogJSON,list:libraryList,text:fileText,read:readVariants,done(next) {
+        if(!dialog.open) return;
+        if(next===undefined) return startSearch();
+        snapshot=next;
+        scan(null,true,true);
+      }});
+  }
   async function czeSection(author,section) {
     const key=author.root+"/"+section;
     if(catalogs.has(key)) return catalogs.get(key);
-    const entry=await discoverLibrary(author,section,libraryList,fileText);
+    const saved=snapshot?.library.get(key);
+    const entry=saved ? {packs:saved.map(p=>({...p})),errors:[]} : await discoverLibrary(author,section,libraryList,fileText);
     for(const pack of entry.packs) if(pack.manifest) pack.title=titleOf(pack.manifest);
     if(section!=="Vista") {
       entry.library=tagLibrary(czeIndex,section,entry.packs);
@@ -359,12 +422,14 @@ function openAtlas() {
     }
     return entry;
   }
-  async function scan(files,force=false) {
+  async function scan(files,force=false,keepCatalog=false) {
     if(importing) return;
     stopSearch();
     clearPreview();
+    scanning?.abort();
+    const {signal}=scanning=new AbortController();
     const ticket = ++epoch;
-    check.disabled=true;
+    manage.disabled=check.disabled=true;
     scanErrors=[];
     forget.disabled=refresh.disabled = connectFolder.disabled = localButton.disabled = true;
     const fa=author.name==="FA";
@@ -377,6 +442,7 @@ function openAtlas() {
     status.textContent = "Поиск в "+author.name+"/"+category+"…";
     packs=[]; selected=null; count.textContent="Загрузка…";
     if(force || Array.isArray(files)) {
+      if(!keepCatalog && !fa) snapshot=null;
       resolveSnowyMedia=snowyMedia(libraryList);
       recent.clear();
       deniedPacks.clear();
@@ -388,8 +454,16 @@ function openAtlas() {
     const sectionErrors=[];
     try {
       try {
-        foldersReady??=ensureMapFolders(foundry.applications.apps.FilePicker);
-        await foldersReady;
+        const picker=foundry.applications.apps.FilePicker;
+        if(snapshot===undefined) {
+          openingCatalog??=loadCatalog(picker,catalogJSON);
+          try { snapshot=await openingCatalog; }
+          catch { snapshot=null;warning=" · Каталог не читается. Используется сканирование папок."; }
+        }
+        if(!snapshot) {
+          foldersReady??=ensureMapFolders(picker);
+          await foldersReady;
+        }
       } catch {
         foldersReady=null;
         warning=" · Проверь права на папки или создай Data/"+mapsRoot+" вручную.";
@@ -400,11 +474,13 @@ function openAtlas() {
           localFiles = await indexDirectory(files);
           try { await rememberFolder(localFiles); }
           catch(e) { warning = " · Папка запомнена только до перезагрузки страницы"; console.warn(ID,e); }
-        } else localFiles = await rememberedFolder();
+        } else if(snapshot) linkedFolder??=await hasRememberedFolder();
+        else localFiles = await rememberedFolder();
+        if(localFiles) linkedFolder=true;
       }
       if(ticket!==epoch) return;
       if(author.name==="Snowy") {
-        const groups=await snowySections(author,libraryList,fileText,sectionErrors);
+        const groups=snapshot?.years ?? await snowySections(author,libraryList,fileText,sectionErrors);
         if(ticket!==epoch) return;
         snowRoots=groups;
         const years=[...groups.keys()].sort((a,b)=>/^\d{4}$/.test(a) && /^\d{4}$/.test(b) ? b.localeCompare(a) : a.localeCompare(b,"ru",{numeric:true}));
@@ -428,15 +504,21 @@ function openAtlas() {
             if(!game.modules.get(faModule)?.active) throw e;
             sectionErrors.push("FA/index.json — встроенный каталог недоступен.");
           }
-          entry=await faCatalog(game,data);
+          status.textContent="Проверка локальных карт FA…";
+          const localIds=force && !keepCatalog ? undefined : snapshot?.localFA;
+          entry=await faCatalog(game,data,{browse:faList,localIds,signal});
           if(ticket!==epoch) return;
-          readFa=faReader({browse,downloadPath:faDownloadPath(game),
+          readFa=faReader({browse:faList,downloadPath:faDownloadPath(game),
             json:async(path,signal)=>(await responseFor(path,signal)).json()});
         } else if(author.name==="Czepeku") {
           try { czeIndex??=await (await responseFor("modules/"+ID+"/scene-data/czepeku-tags.json")).json(); }
           catch(e) {
             if(category==="Vista") throw e;
             warning+=" · Справочник Czepeku недоступен. Теги подобраны по названиям.";
+          }
+          if(czeIndex && !related) {
+            try { related=locationLinks(czeIndex,await catalogJSON("modules/"+ID+"/scene-data/czepeku-links.json")); }
+            catch { warning+=" · Связи Czepeku недоступны."; }
           }
           if(ticket!==epoch) return;
           if(category==="Vista") {
@@ -450,7 +532,7 @@ function openAtlas() {
               errors.push(...data.errors.filter(err=>!err.startsWith(root+" — ")));
               if(section!=="Vista" && !data.errors.length) catalogs.set(root,data);
             }
-            const library=vistaLibrary(await vistaCatalog(),czeIndex,sections);
+            const library=vistaLibrary(await vistaCatalog(),czeIndex,sections,related);
             await resolveMarkers(library.packs,readVista);
             entry={packs:library.packs,library,errors};
           } else entry=await czeSection(author,category);
@@ -466,6 +548,13 @@ function openAtlas() {
           });
           rows.sort((a,b)=>a.title.localeCompare(b.title));
           entry={packs:rows,errors:[]};
+        } else if(snapshot && author.name==="Snowy") {
+          const saved=snapshot.library.get(snowRoots.get(category));
+          entry={packs:saved.map(p=>({...p})),errors:[]};
+          for(const pack of entry.packs) {
+            const names=pack.images?.map(path=>path.split("/").pop().toLowerCase()) ?? [];
+            variantNames.set(pack,names);
+          }
         } else {
           entry=await discoverLibrary(author,category,libraryList,fileText,author.name==="Snowy" ? snowRoots.get(category) : undefined);
           if(author.name==="Snowy") {
@@ -500,10 +589,9 @@ function openAtlas() {
       }
       else if(fa) {
         node("h4","Forgotten Adventures",main);
-        const installed=packs.filter(p=>p.compendium).length;
-        node("p",installed ? "Из FA Battlemaps доступны записи "+installed+" сцен. Для предпросмотра нужны файлы карт." :
-          "Чтобы подключить карты автоматически, включи FA Battlemaps в мире и нажми «Обновить».",main);
-        node("p","Выбери карту в списке. Встроенный каталог и файлы из папки Atlas остаются доступны.",main);
+        const local=packs.filter(p=>p.local).length,installed=packs.filter(moduleBadge).length;
+        node("p","Локальные карты · "+local+"   /   Из модуля FA · "+installed,main);
+        node("p","Метка FA обозначает карты из модуля без найденной локальной копии. Свои карты храни в Data/"+mapsRoot+"/FA/fa_battlemaps/Maps/ с исходной вложенностью.",main);
         faDownloader(main);
       }
       else node("p",packs.length ? "Выбери карту в списке." : "Добавь набор в Data/"+mapsRoot+"/"+author.name+"/"+category+" и нажми «Обновить».",main);
@@ -516,9 +604,11 @@ function openAtlas() {
     } finally {
       if(ticket===epoch) {
         aside.inert=false;
-        forget.hidden=fa || !localFiles;
-        connectFolder.textContent=localFiles ? "Переподключить папку" : "Подключить папку с ПК";
-        check.disabled=false;
+        forget.hidden=fa || !linkedFolder;
+        connectFolder.textContent=linkedFolder ? "Переподключить папку" : "Подключить папку с ПК";
+        manage.disabled=check.disabled=false;
+        manage.classList.toggle("cp-catalog-on",!!snapshot);
+        manage.title=snapshot ? "Каталог от "+new Date(snapshot.created).toLocaleString("ru-RU") : "Сохранить каталог для быстрого запуска";
         forget.disabled=false;
         sections.inert=false;
         if(refocus && !sections.hidden) sections.querySelector('[aria-selected="true"]')?.focus();
@@ -528,6 +618,7 @@ function openAtlas() {
     }
   }
   async function libraryList(path) {
+    if(linkedFolder && !localFiles) await loadLinkedFolder();
     let tree=localFiles && localTrees.get(localFiles);
     if(localFiles && !tree) {
       tree=new Map();
@@ -576,7 +667,7 @@ function openAtlas() {
     return new Uint8Array(await source.arrayBuffer());
   }
   function syncSelection() {
-    check.disabled=importing;
+    manage.disabled=check.disabled=importing;
     aside.inert=importing;
     for (const b of list.children) {
       b.setAttribute("aria-pressed",String(b.dataset.root === (selected?.sourceId ? selected.root+"#"+selected.sourceId : selected?.root)));
@@ -593,7 +684,7 @@ function openAtlas() {
         node("small",total+" / "+pack.points.length,row).className="cp-vista-count";
         row.setAttribute("aria-label",pack.title);
       }
-      if(pack.compendium) {
+      if(moduleBadge(pack)) {
         row.className="cp-fa-module";
         row.setAttribute("aria-label",pack.title);
       }
@@ -601,7 +692,7 @@ function openAtlas() {
         row.className="cp-unowned";
         row.setAttribute("aria-label",pack.title+" · Нет локально");
       }
-      row.title=pack.title+(pack.missing ? " · Нет локально" : pack.compendium ? " · FA Battlemaps" : "");
+      row.title=pack.title+(pack.missing ? " · Нет локально" : moduleBadge(pack) ? " · FA Battlemaps" : pack.local ? " · Локальные файлы" : "");
     }
     syncSelection();
     startSearch();
@@ -644,7 +735,13 @@ function openAtlas() {
     }
     if(ticket!==epoch) return;
     const {raw,data:template,live}=source;
-    node("p",live ? "FA Battlemaps · установленный модуль" : source.fallback ?
+    if(pack.local!==source.local) {
+      pack.local=source.local;
+      const row=list.children[packs.indexOf(pack)];
+      row.classList.toggle("cp-fa-module",moduleBadge(pack));
+      row.title=pack.title+(pack.local ? " · Локальные файлы" : moduleBadge(pack) ? " · FA Battlemaps" : "");
+    }
+    node("p",source.local ? "Локальные файлы · Data/"+mapsRoot+"/FA" : live ? "FA Battlemaps · установленный модуль" : source.fallback ?
       "Сцена модуля недоступна · использована встроенная копия" : "Встроенный каталог FA",main);
     const box=node("div","",main);
     const preview=node("img","",box);
@@ -656,7 +753,7 @@ function openAtlas() {
       if(ticket!==epoch) return;
       closeViewer();
       box.hidden=true;
-      unavailable.textContent="Изображение недоступно: "+(source.preview || "нет фона")+". Скачай ресурсы карты в FA Battlemaps и нажми «Обновить».";
+      unavailable.textContent="Изображение недоступно: "+(source.preview || "нет фона")+". Проверь локальные файлы и нажми «Обновить».";
       if(!existing()) action.title="Импортировать настройки сцены без изображения";
     };
     node("p","Уровни: "+template.levels.length+" · Тайлы: "+(template.tiles?.length??0)+" · Стены: "+(template.walls?.length??0)+" · Свет: "+(template.lights?.length??0),main);
@@ -794,11 +891,16 @@ function openAtlas() {
     }
     updateButton();
     faDownloader(main);
-    if(source.preview) preview.src=route(source.preview);
+    if(source.preview && !source.missing.has(source.preview)) preview.src=route(source.preview);
     else preview.onerror();
     status.textContent="";
   }
   async function readVariants(pack,annual=false,diagnostic=false) {
+    if(pack.fromCatalog) {
+      await loadLinkedFolder();
+      const manifest=JSON.parse(await fileText(pack.root+"/module.json"));
+      pack={...pack,manifest};
+    }
     const warnings=[];
     const warn=message=>warnings.push(message);
     let scenes = [];
@@ -980,6 +1082,7 @@ function openAtlas() {
           syncSelection();
         }});
     }
+    relatedLocations(pack);
     if(pack.missing) {
       filters.catalogPage(main,pack,search.value.trim());
       status.textContent="";
@@ -1014,6 +1117,16 @@ function openAtlas() {
       }
       const query=search.value.trim().toLowerCase();
       await choose(pack.variants.find(v=>v.name.toLowerCase().includes(query)) ?? pack.variants[0]);
+      return;
+    }
+    if(pack.annualPack) {
+      try {
+        const {scenes,warnings,originalRoot}=await readVariants(pack.annualPack,true);
+        if(ticket!==epoch) return;
+        const scene=scenes.find(s=>s._id===pack.sourceId);
+        if(!scene) throw Error("Сцена отсутствует. Пересобери каталог.");
+        showSnowy({...pack,scene,warnings,originalRoot},heading);
+      } catch(e) { if(ticket===epoch) status.textContent=e.message; }
       return;
     }
     if(pack.scene) {

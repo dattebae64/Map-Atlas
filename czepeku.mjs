@@ -113,7 +113,7 @@ export function tagLibrary(index,category,local) {
     const row=names.map(n=>byName.get(key(n))??byName.get(groupKey(n))).find(Boolean);
     if(row) owned.add(row);
     pack.reference=row;
-    pack.facets=pack.images ? details(pack,pack.images.map(path=>({path,name:decodeName(path.split("/").at(-1))}))) :
+    pack.facets=pack.hints?.length ? details(pack,pack.hints) : pack.images ? details(pack,pack.images.map(path=>({path,name:decodeName(path.split("/").at(-1))}))) :
       row ? catalogFacets(row) : [facet(pack.title,infer(pack.title))];
   }
   const missing=groups.filter(row=>!owned.has(row)).map(row=>({
@@ -139,4 +139,22 @@ export function tagCounts(packs,selected) {
     for(const tag of present) counts.set(tag,(counts.get(tag)??0)+1);
   }
   return counts;
+}
+
+// Map and scene slugs may coincide. Use the author's explicit links, keeping
+// the two sections distinct and allowing navigation in both directions.
+export function locationLinks(index,edges) {
+  const rows=new Map(),links=new Map();
+  for(const section of ["Maps","Scenes"]) {
+    for(const {slug,title} of index[section]) rows.set(section+"/"+slug,{section,slug,title});
+  }
+  for(const [a,b] of edges) {
+    if(!rows.has(a) || !rows.has(b) || a===b) continue;
+    for(const [from,to] of [[a,b],[b,a]]) {
+      if(!links.has(from)) links.set(from,new Set());
+      links.get(from).add(rows.get(to));
+    }
+  }
+  return (section,slug)=>[...(links.get(section+"/"+slug)??[])].sort((a,b)=>
+    Number(b.section===section)-Number(a.section===section) || a.title.localeCompare(b.title));
 }

@@ -12,6 +12,8 @@ export async function showVista({dialog,main,heading,status,row,showAll,node,but
   const controls=node("div","",body);
   controls.className="cp-vista-controls";
   const stats=node("span","Точек в коллекции · "+local.length+" из "+points.length,controls);
+  const linked=new Set(row.jobs.filter(j=>j.via).map(j=>j.slug));
+  if(linked.size) node("span","Связанных карт · "+linked.size,controls);
   const link=node("a","Czepeku ↗",controls);
   link.href="https://www.czepeku.com/fantasy/vistas/"+vista.slug;
   link.target="_blank";
@@ -98,10 +100,13 @@ export async function showVista({dialog,main,heading,status,row,showAll,node,but
     };
     media.src=route(entry.path);
   }
-  function selector(parent,label,entries,selected,change) {
+  function selector(parent,label,entries,selected,change,point) {
     const select=node("select","",parent);
     select.setAttribute("aria-label",label);
-    for(const e of entries) node("option",(e.job.section==="Vista" ? "" : e.job.section+" · ")+e.name,select);
+    for(const e of entries) {
+      const prefix=e.job.via?.includes(point?.map) ? e.job.title : e.job.section;
+      node("option",(prefix==="Vista" ? "" : prefix+" · ")+e.name,select);
+    }
     select.selectedIndex=entries.indexOf(selected);
     select.onchange=()=>change(entries[select.selectedIndex]);
     return select;
@@ -127,9 +132,10 @@ export async function showVista({dialog,main,heading,status,row,showAll,node,but
     if(!current()) return;
     if(!entries.length) { loading.textContent="Нет доступных файлов. Проверь распаковку набора."; return; }
     loading.remove();
-    const first=preferred(entries,point.variant);
+    const direct=entries.filter(e=>!e.job.via?.includes(point.map));
+    const first=preferred(direct.length ? direct : entries,point.variant);
     const show=e=>preview(frame,e,()=>node("p","Файл недоступен. Выбери другой вариант.",frame));
-    selector(detail,"Карта или сцена",entries,first,show);
+    selector(detail,"Карта или сцена",entries,first,show,point);
     const frame=node("div","",detail);
     show(first);
   }

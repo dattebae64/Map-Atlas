@@ -28,7 +28,7 @@ with sync_playwright() as pw:
     js("""async()=>{
       window.events={};
       window.Hooks={on:(name,fn)=>{events[name]=fn},once:(name,fn)=>fn()};
-      window.mod={version:"1.16.0"};
+      window.mod={version:"1.17.0"};
       window.game={settings:{registerMenu(){}},version:"14.test",user:{isGM:true},folders:[],scenes:[],modules:{get:()=>mod}};
       game.scenes.get=id=>game.scenes.find(s=>s.id===id);
       window.ui={notifications:{info(){},warn(){}}};
@@ -72,7 +72,7 @@ with sync_playwright() as pw:
     scope.select_option(label="Мои наборы")
     js("""()=>{assets={"Maps/Open%20Ocean":["Kraken_Day","Shipwreck"],
       "Scenes/port-pirate-tavern":["Original_Day"],"Maps/Pirate-Lords-Lair":["Day"],
-      "Scenes/Pirate-Lords-Lair":["Dusk"]}}""")
+      "Maps/Pirate-Lords-Lair-Interior":["Basement"],"Scenes/Pirate-Lords-Lair":["Dusk"]}}""")
     button("Обновить").click()
     button("Pirate Islands").click()
     page.wait_for_selector(".cp-schematic")
@@ -84,6 +84,8 @@ with sync_playwright() as pw:
     page.locator(".cp-vista-pin", has_text="8").click()
     assert page.get_by_label("Карта или сцена").input_value() == "Maps · Shipwreck"
     page.locator(".cp-vista-pin", has_text="3").click()
+    page.get_by_label("Карта или сцена").select_option(label="Pirate Lord's Lair Interior · Basement")
+    assert "Maps/Pirate-Lords-Lair-Interior/Basement" in page.locator("main img").get_attribute("src")
     page.get_by_label("Карта или сцена").select_option(label="Scenes · Dusk")
     assert "Scenes/Pirate-Lords-Lair/Dusk" in page.locator("main img").get_attribute("src")
     js('assets["Vista/Pirate%20Islands"]=["Original_Day","Original_Night"]')
@@ -104,12 +106,12 @@ with sync_playwright() as pw:
     page.wait_for_selector("footer:text('Остановлено')")
     assert js("game.scenes.length===1 && game.folders.length===1")
     button("Полный импорт").click()
-    page.wait_for_selector("footer:text('добавлено 6')")
-    assert js("game.scenes.length===7 && game.folders.length===8")
+    page.wait_for_selector("footer:text('добавлено 7')")
+    assert js("game.scenes.length===8 && game.folders.length===9")
     assert js('game.scenes[0].flags["map-atlas"].path.endsWith("Original_Night.webp")')
     button("Полный импорт").click()
-    page.wait_for_selector("footer:text('уже в мире 7')")
-    assert js("game.scenes.length===7 && game.folders.length===8")
+    page.wait_for_selector("footer:text('уже в мире 8')")
+    assert js("game.scenes.length===8 && game.folders.length===9")
     button("Закрыть").click()
     page.wait_for_selector("#cp-atlas", state="detached")
     js("game.scenes[0].view()")
@@ -122,6 +124,10 @@ with sync_playwright() as pw:
     assert page.locator(".cp-vista-menu button").nth(1).inner_text() == "Maps · Shipwreck"
     button("Maps · Shipwreck").click()
     assert js('canvas.scene.flags["map-atlas"].path.endsWith("Shipwreck.webp")')
+    button("← Pirate Islands").click()
+    page.locator(".cp-vista-pin", has_text="3").click()
+    page.locator(".cp-vista-menu button", has_text="Basement").click()
+    assert js('canvas.scene.flags["map-atlas"].vista.group==="pirate-lords-lair-interior"')
     button("← Pirate Islands").click()
     button("Метки Vista").click()
     assert page.locator(".cp-vista-pin:visible").count() == 0

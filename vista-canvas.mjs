@@ -69,20 +69,22 @@ export function vistaNavigation({catalog,node,button}) {
     for(const [i,point] of vista.locations.entries()) {
       const entries=[];
       for(const scene of scenes) {
-        const {section,group,variant}=meta(scene);
-        if((section==="Maps" && group===point.map) || (section==="Scenes" && group===point.scene))
-          entries.push({name:variant,scene,path:scene.flags[ID].path,section});
+        const {section,group,variant,via}=meta(scene);
+        const linked=section==="Maps" && !!via?.includes(point.map);
+        if(linked || (section==="Maps" && group===point.map) || (section==="Scenes" && group===point.scene))
+          entries.push({name:variant,scene,path:scene.flags[ID].path,section,linked});
       }
       if(!entries.length || pointState(vista.locations,point,entries)==="missing") continue;
-      entries.sort((a,b)=>a.section.localeCompare(b.section));
-      const first=preferred(entries,point.variant);
+      entries.sort((a,b)=>Number(a.linked)-Number(b.linked) || a.section.localeCompare(b.section));
+      const direct=entries.filter(e=>!e.linked);
+      const first=preferred(direct.length ? direct : entries,point.variant);
       const pin=button(String(i+1),pins,()=>{
         menu.replaceChildren();
         const close=button("×",menu,()=>{menu.hidden=true;pin.focus();});
         close.setAttribute("aria-label","Закрыть список сцен");
         node("strong",point.map.replaceAll("-"," "),menu);
         for(const e of [first,...entries.filter(e=>e!==first)]) {
-          const action=button(e.section+" · "+e.name,menu,()=>view(e.scene));
+          const action=button(e.linked ? e.scene.name : e.section+" · "+e.name,menu,()=>view(e.scene));
           action.title=e.scene.name;
         }
         menu.hidden=false;
