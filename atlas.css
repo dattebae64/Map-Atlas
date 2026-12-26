@@ -107,3 +107,42 @@
 }
 #cp-atlas nav .cp-fa-module::before {content:"FA";margin-right:7px;font-size:10px;font-weight:bold;color:var(--gold)}
 #cp-atlas .cp-tag-picker button.cp-primary {background:var(--gold);color:#201c14}
+
+/* Vista panorama, location index and variant viewer */
+#cp-atlas .cp-vista-count {float:right;font-size:12px;color:var(--gold);font-variant-numeric:tabular-nums}
+#cp-atlas .cp-vista-controls {display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 10px;color:var(--muted);font-size:14px}
+#cp-atlas .cp-vista-controls a {margin-left:auto}
+#cp-atlas .cp-vista-controls select {max-width:min(100%,300px)}
+#cp-atlas .cp-vista-board {position:relative;aspect-ratio:16/9;margin:auto;width:min(100%,68vh);border-radius:6px;background:#141715}
+#cp-atlas .cp-vista-board.cp-schematic {background-color:#22322e;background-image:linear-gradient(#8db4a51c 1px,transparent 1px),linear-gradient(90deg,#8db4a51c 1px,transparent 1px),repeating-radial-gradient(ellipse at 42% 52%,transparent 0 38px,#e8c58f1c 39px,transparent 40px);background-size:6.25% 11.111%,6.25% 11.111%,cover;box-shadow:inset 0 0 65px #0e1b19}
+#cp-atlas .cp-vista-board .cp-media:not(:popover-open) .cp-preview {width:100%;height:auto;aspect-ratio:16/9;margin:0;border-radius:6px}
+#cp-atlas .cp-vista-board .cp-media:not(:popover-open) .cp-expand {width:26px;min-height:26px;height:26px;font-size:18px}
+#cp-atlas .cp-vista-pin,.cp-vista-hud .cp-vista-pin {position:absolute;display:grid;place-items:center;transform:translate(-50%,-50%);margin:0;padding:0;width:26px;min-height:0;height:26px;line-height:1;border:2px solid #ffe2aa;border-radius:50%;color:#fff3dc;background:#21342f;box-shadow:0 0 0 2px #111b,0 2px 6px #000b;font:bold 13px sans-serif}
+#cp-atlas .cp-vista-pin[aria-pressed=true],#cp-atlas .cp-vista-pin:hover,.cp-vista-hud .cp-vista-pin:hover {background:#ffe0a2;color:#151c13;outline:3px solid #221d14a8;scale:1.1;transform-origin:top left}
+#cp-atlas .cp-vista-pin.cp-absent {background:#1b2221b0;color:#ddd;border:1px dashed #bbb}
+#cp-atlas .cp-vista-choose {display:grid;grid-template-columns:minmax(0,40%) minmax(0,1fr);gap:16px;margin-top:16px}
+#cp-atlas .cp-vista-list {position:relative;max-height:clamp(170px,28vh,285px);overflow:auto;scrollbar-color:#776c57 transparent}
+#cp-atlas .cp-vista-list button {display:flex;align-items:center;justify-content:start;padding:7px;gap:10px;width:100%;border:0;border-bottom:1px solid var(--line);border-radius:0;text-align:left;background:transparent;overflow-wrap:anywhere}
+#cp-atlas .cp-vista-list button[aria-pressed=true] {background:#3f3c30;border-left:3px solid var(--gold);border-radius:4px}
+#cp-atlas .cp-vista-list span {color:var(--gold);font-variant-numeric:tabular-nums}
+#cp-atlas .cp-vista-list small {display:block;margin-top:4px;font-size:12px;color:var(--muted)}
+#cp-atlas .cp-vista-list .cp-absent {color:#b0b7b1}
+#cp-atlas .cp-vista-detail strong {color:#f5d6a8;overflow-wrap:anywhere}
+#cp-atlas .cp-vista-detail select {display:block;width:100%;margin:7px 0}
+#cp-atlas .cp-vista-detail .cp-media:not(:popover-open) .cp-preview {margin:0;height:clamp(120px,20vh,215px)}
+@media(max-width:850px) {
+  #cp-atlas .cp-vista-choose {grid-template-columns:minmax(0,1fr)}
+  #cp-atlas .cp-vista-detail {grid-row:1}
+  #cp-atlas .cp-vista-pin {width:20px;height:20px;font-size:11px}
+}
+
+/* GM navigation on the canvas stays below Foundry window applications. */
+.cp-vista-hud {position:fixed;inset:0;pointer-events:none;z-index:25;overflow:hidden}
+.cp-vista-hud button,.cp-vista-hud .cp-vista-menu {pointer-events:auto;background:#202923f5;color:#ffebca;border:1px solid #a48a61;border-radius:5px;height:auto;cursor:pointer}
+.cp-vista-hud .cp-vista-bar,.cp-vista-hud .cp-vista-menu {position:absolute;left:50%;transform:translateX(-50%);width:max-content;max-width:70vw;box-shadow:0 4px 12px #0008;padding:7px 14px;bottom:115px}
+.cp-vista-hud .cp-vista-menu {bottom:158px;max-height:46vh;overflow:auto;min-width:240px;padding:12px;cursor:default}
+.cp-vista-hud .cp-vista-menu[hidden],.cp-vista-hud [hidden] {display:none}
+.cp-vista-hud .cp-vista-menu button {display:block;text-align:left;width:100%;padding:6px 10px;white-space:normal;margin-top:5px}
+.cp-vista-hud .cp-vista-menu strong {display:block;text-transform:capitalize;line-height:28px}
+.cp-vista-hud .cp-vista-menu button:first-child {float:right;margin:0 0 6px 10px;width:auto}
+.cp-vista-hud .cp-vista-menu button:hover,.cp-vista-hud .cp-vista-bar:hover {background:#474130}

@@ -14,7 +14,8 @@ export function tagControls({dialog,aside,node,button,changed}) {
   let library,section;
   const tags=[];
   const inScope=p=>scope.selectedIndex===1 || !!p.missing===(scope.selectedIndex===2);
-  const scoped=()=>library.packs.filter(inScope);
+  const scoped=()=>library.packs.filter(inScope).map(p=>p.vista && !scope.selectedIndex ?
+    {...p,facets:p.facets.filter(f=>!f.missing)} : p);
   scope.onchange=()=>{tags.length=0;update();};
   function chip(parent,tag,action) {
     const b=button(labels[tag]??tag,parent,action);
@@ -85,7 +86,7 @@ export function tagControls({dialog,aside,node,button,changed}) {
     panel.hidden=!library;
     if(!library || category!==section) {
       tags.length=0;
-      scope.selectedIndex=library && library.packs.every(p=>p.missing) ? 1 : 0;
+      scope.selectedIndex=category!=="Vista" && library && library.packs.every(p=>p.missing) ? 1 : 0;
     }
     section=category;
     draw();
@@ -105,6 +106,11 @@ export function tagControls({dialog,aside,node,button,changed}) {
       items.className="cp-tags";
       for(const [t,n] of top) node("small",String(n),chip(items,t,()=>toggle(t)));
       button("Все теги",box,show);
+    }
+    if(section==="Vista") {
+      node("p","Vista объединяет панораму, боевые карты и сцены одной местности. Достаточно одного набора в Czepeku/Maps, Scenes или Vista. Папка для панорам — Data/"+mapsRoot+"/Czepeku/Vista/<название>/.",box);
+      node("p","Выбери «Весь каталог», чтобы посмотреть все панорамы и точки на схеме.",box);
+      return;
     }
     node("p","Выбери набор слева. Новые файлы добавляй в Data/"+mapsRoot+"/Czepeku/"+section+"/ и нажимай «Обновить».",box);
   }
@@ -129,5 +135,5 @@ export function tagControls({dialog,aside,node,button,changed}) {
       renderTags(node("div","",variants),v.tags);
     }
   }
-  return {tags,init,inScope,home,catalogPage,renderTags,get library(){return library;}};
+  return {tags,init,inScope,get showAll(){return scope.selectedIndex!==0;},home,catalogPage,renderTags,get library(){return library;}};
 }

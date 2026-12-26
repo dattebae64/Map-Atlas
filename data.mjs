@@ -163,7 +163,7 @@ export function matchImport(scenes,variant,options,pack,originalRoot) {
   const matches=[];
   for(const scene of scenes) {
     const flag=scene.flags?.[ID] ?? scene.flags?.["czepeku-atlas"];
-    if(!flag?.path || !flag.pack || (!samePack(flag.pack,pack.root) && flag.pack!==originalRoot)) continue;
+    if(flag?.vista || !flag?.path || !flag.pack || (!samePack(flag.pack,pack.root) && flag.pack!==originalRoot)) continue;
     const old=flag.path.startsWith(flag.pack+"/") ? pack.root+flag.path.slice(flag.pack.length) : libraryPath(flag.path);
     if(flag.sourceId && (!variant.exact || flag.sourceId!==variant.scene._id)) continue;
     if(old!==variant.path && pathKey(old)!==path) {

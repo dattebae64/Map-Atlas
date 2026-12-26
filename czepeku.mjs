@@ -46,8 +46,8 @@ const words=s=>lower(decodeName(s).replace(/([a-z])([A-Z])/g,"$1 $2")).split(/[^
 const key=s=>words(s).join("");
 const groupKey=s=>key(decodeName(s)
   .replace(/^\s*cze[\s_-]*(?:(?:and|&|n)[\s_-]*)?peku/i,"")
-  .replace(/^[\W_]*(?:(?:fantasy|maps?|scenes?|battlemaps?|animated|foundry|vtt|pack|#?\d+)[\W_]+)*/i,"")
-  .replace(/[\W_]+(?:maps?|scenes?|animated|foundry|vtt)$/i,""));
+  .replace(/^[\W_]*(?:(?:fantasy|vistas?|maps?|scenes?|battlemaps?|animated|foundry|vtt|pack|#?\d+)[\W_]+)*/i,"")
+  .replace(/[\W_]+(?:vistas?|maps?|scenes?|animated|foundry|vtt)$/i,""));
 const variantKey=s=>key(s.replace(/(?:[ _-](?:ungridded|gridless|animated|4k|hd))+$/i,""));
 const times={night:"night",day:"day",winter:"snow",snow:"snow",rain:"rain",fog:"fog",autumn:"autumn",spring:"spring"};
 const translated=new Map(Object.entries(labels).map(([tag,name])=>[lower(name),tag]));

@@ -5,7 +5,7 @@ let session;
 
 export async function indexDirectory(files) {
   if (!files.length || files.some(f=>!f.webkitRelativePath.startsWith("Maps/"))) throw Error("Выбери папку Data/"+mapsRoot+".");
-  files=files.filter(f=>/^Maps\/(?:Czepeku\/(?:Maps|Scenes)|Snowy\/[^/]+)\//.test(f.webkitRelativePath));
+  files=files.filter(f=>/^Maps\/(?:Czepeku\/(?:Maps|Scenes|Vista)|Snowy\/[^/]+)\//.test(f.webkitRelativePath));
   const manifests = new Map();
   for (const f of files) {
     const parts = f.webkitRelativePath.split("/");

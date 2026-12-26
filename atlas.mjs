@@ -2,6 +2,9 @@ import {mapsRoot,samePack,ensureMapFolders} from "./library-paths.mjs";
 import {registerFixPaths} from "./fix-paths.mjs";
 import {variantGallery} from "./gallery.mjs";
 import {tagLibrary,matches,czeQuery} from "./czepeku.mjs";
+import {vistaLibrary,vistaOptions,resolveMarkers} from "./vista.mjs";
+import {showVista} from "./vista-ui.mjs";
+import {vistaNavigation} from "./vista-canvas.mjs";
 import {tagControls} from "./cze-ui.mjs";
 import {diagnosticDialog} from "./diagnostic-ui.mjs";
 import {label,mediaProbe} from "./diagnostic-media.mjs";
@@ -68,6 +71,25 @@ function mapThumbnail(image) {
   const width = size.width*scale, height = size.height*scale;
   canvas.getContext("2d").drawImage(image,(canvas.width-width)/2,(canvas.height-height)/2,width,height);
   return canvas.toDataURL("image/webp",0.85);
+}
+let vistaIndex;
+async function vistaCatalog() {
+  return vistaIndex??=await (await responseFor("modules/"+ID+"/scene-data/czepeku-vistas.json")).json();
+}
+async function probeVista(path) {
+  const video=videoFile.test(path);
+  const media=video ? document.createElement("video") : new Image();
+  media.src=route(path);
+  let timer;
+  try {
+    if(video) await videoFrame(media,path);
+    else await Promise.race([media.decode(),new Promise((_,reject)=>{timer=setTimeout(reject,30000);})]);
+    return {size:mediaSize(media),thumb:mapThumbnail(media)};
+  } finally {
+    clearTimeout(timer);
+    media.removeAttribute("src");
+    if(video) media.load();
+  }
 }
 let importing=false;
 function releaseVideos(parent) {
@@ -209,7 +231,7 @@ function openAtlas() {
     }
     diagnosticDialog(dialog,{
       onClose:()=>{if(dialog.open && (search.value.trim() || filters.tags.length)) startSearch();},
-      packs:packs.filter(p=>!p.missing),scanErrors,
+      packs:[...new Set(packs.filter(p=>!p.missing).flatMap(p=>p.vista ? p.jobs.map(j=>j.pack) : [p]))],scanErrors,
       readFa,faDirectory:author.name==="FA" ? faDownloadPath(game) : undefined,
       info:{atlas:game.modules.get(ID).version,foundry:game.version,system:game.system?.id,
         author:author.name,section:author.name==="FA" ? null : category,modules},
@@ -247,7 +269,7 @@ function openAtlas() {
   function startSearch() {
     stopSearch();
     const query=search.value.trim();
-    const pending=query || filters.tags.length ? packs.filter(pack=>!pack.missing && (!filters.library || filters.inScope(pack)) && !pack.fa && !pack.snowyModule && !pack.scene && !variantNames.has(pack)) : [];
+    const pending=query || filters.tags.length ? packs.filter(pack=>!pack.missing && (!filters.library || filters.inScope(pack)) && !pack.vista && !pack.fa && !pack.snowyModule && !pack.scene && !variantNames.has(pack)) : [];
     if(pending.length) {
       indexing=true;
       const generation=searchGeneration;
@@ -297,7 +319,8 @@ function openAtlas() {
       if(selectedTab) selectTab(selectedTab);
       search.value="";
       await scan();
-      const pack=packs.find(p=>path===p.root || path.startsWith(p.root+"/"));
+      const pack=packs.find(p=>p.vista ? p.overview.some(j=>path===j.pack.root || path.startsWith(j.pack.root+"/"))
+        : path===p.root || path.startsWith(p.root+"/"));
       if(pack) await load(pack);
     }
     try {
@@ -324,6 +347,18 @@ function openAtlas() {
     const ids=new Set(items.flatMap(item=>item.paths.map(path=>path.split(".")[1])));
     return [...ids].map(id=>packs.find(p=>p.id===id)?.title ?? id).join(", ");
   };
+  const readVista=pack=>vistaOptions(pack,readOnce,libraryList);
+  async function czeSection(author,section) {
+    const key=author.root+"/"+section;
+    if(catalogs.has(key)) return catalogs.get(key);
+    const entry=await discoverLibrary(author,section,libraryList,fileText);
+    for(const pack of entry.packs) if(pack.manifest) pack.title=titleOf(pack.manifest);
+    if(section!=="Vista") {
+      entry.library=tagLibrary(czeIndex,section,entry.packs);
+      entry.packs=entry.library.packs;
+    }
+    return entry;
+  }
   async function scan(files,force=false) {
     if(importing) return;
     stopSearch();
@@ -349,7 +384,7 @@ function openAtlas() {
       catalogs.clear();
     }
 
-    let warning = "";
+    let warning = "",initialVista;
     const sectionErrors=[];
     try {
       try {
@@ -381,7 +416,7 @@ function openAtlas() {
           status.textContent="";
           return;
         }
-      } else drawSections(fa ? [] : ["Maps","Scenes"]);
+      } else drawSections(fa ? [] : ["Maps","Scenes","Vista"]);
       const key=fa ? "FA" : author.root+"/"+category;
 
       let entry=catalogs.get(key);
@@ -397,6 +432,28 @@ function openAtlas() {
           if(ticket!==epoch) return;
           readFa=faReader({browse,downloadPath:faDownloadPath(game),
             json:async(path,signal)=>(await responseFor(path,signal)).json()});
+        } else if(author.name==="Czepeku") {
+          try { czeIndex??=await (await responseFor("modules/"+ID+"/scene-data/czepeku-tags.json")).json(); }
+          catch(e) {
+            if(category==="Vista") throw e;
+            warning+=" · Справочник Czepeku недоступен. Теги подобраны по названиям.";
+          }
+          if(ticket!==epoch) return;
+          if(category==="Vista") {
+            const sections={},errors=[];
+            for(const section of ["Maps","Scenes","Vista"]) {
+              const data=await czeSection(author,section);
+              if(ticket!==epoch) return;
+              sections[section]=data.packs;
+              const root=author.root+"/"+section;
+              // An absent section is normal for partial collections.
+              errors.push(...data.errors.filter(err=>!err.startsWith(root+" — ")));
+              if(section!=="Vista" && !data.errors.length) catalogs.set(root,data);
+            }
+            const library=vistaLibrary(await vistaCatalog(),czeIndex,sections);
+            await resolveMarkers(library.packs,readVista);
+            entry={packs:library.packs,library,errors};
+          } else entry=await czeSection(author,category);
         } else if(author.name==="Snowy" && [...snowyYears.values()].includes(category)) {
           const [id]=[...snowyYears].find(([,year])=>year===category);
           const catalog="modules/"+ID+"/scene-data/Snowy/"+id;
@@ -425,13 +482,6 @@ function openAtlas() {
           }
           for(const pack of entry.packs) if(pack.manifest) pack.title=titleOf(pack.manifest);
           entry.packs.sort((a,b)=>a.title.localeCompare(b.title));
-          if(author.name==="Czepeku" && ticket===epoch) {
-            try { czeIndex??=await (await responseFor("modules/"+ID+"/scene-data/czepeku-tags.json")).json(); }
-            catch { warning+=" · Справочник Czepeku недоступен. Теги подобраны по названиям."; }
-            if(ticket!==epoch) return;
-            entry.library=tagLibrary(czeIndex,category,entry.packs);
-            entry.packs=entry.library.packs;
-          }
         }
         if(ticket!==epoch) return;
         if(!entry.errors.length) catalogs.set(key,entry);
@@ -444,7 +494,10 @@ function openAtlas() {
       drawList();
       status.textContent=(errors.length ? "Пропущено папок: "+errors.length+" · "+errors[0] : "")+warning;
       search.placeholder=entry.library ? "Поиск карт, вариантов и тегов" : "Поиск карт и вариантов";
-      if(entry.library) filters.home(main);
+      if(entry.library) {
+        if(category==="Vista") initialVista=packs.find(p=>!p.missing && visible(p));
+        if(!initialVista) filters.home(main);
+      }
       else if(fa) {
         node("h4","Forgotten Adventures",main);
         const installed=packs.filter(p=>p.compendium).length;
@@ -470,6 +523,7 @@ function openAtlas() {
         sections.inert=false;
         if(refocus && !sections.hidden) sections.querySelector('[aria-selected="true"]')?.focus();
         refresh.disabled = connectFolder.disabled = localButton.disabled = false;
+        if(initialVista) load(initialVista);
       }
     }
   }
@@ -534,6 +588,11 @@ function openAtlas() {
     for (const pack of packs) {
       const row=button(pack.title,list,()=>load(pack));
       row.dataset.root=pack.sourceId ? pack.root+"#"+pack.sourceId : pack.root;
+      if(pack.vista && !pack.missing) {
+        const total=pack.points.filter(p=>p.targets.length).length;
+        node("small",total+" / "+pack.points.length,row).className="cp-vista-count";
+        row.setAttribute("aria-label",pack.title);
+      }
       if(pack.compendium) {
         row.className="cp-fa-module";
         row.setAttribute("aria-label",pack.title);
@@ -550,7 +609,7 @@ function openAtlas() {
   function visible(pack,query=search.value.trim().toLowerCase()) {
     if(filters.library) {
       const rest=czeQuery(pack,query);
-      return filters.inScope(pack) && pack.facets.some(v=>matches(v,filters.tags,rest));
+      return filters.inScope(pack) && pack.facets.some(v=>(filters.showAll || !v.missing) && matches(v,filters.tags,rest));
     }
     return pack.title.toLowerCase().includes(query) || variantNames.get(pack)?.some(name=>name.includes(query));
   }
@@ -562,7 +621,7 @@ function openAtlas() {
       row.hidden=!visible(packs[i],query);
       if(!row.hidden) shown++;
     }
-    const label=author.name!=="Czepeku" || category==="Maps" ? "Карт" : "Сцен";
+    const label=author.name!=="Czepeku" || category==="Maps" ? "Карт" : category==="Vista" ? "Vista" : "Сцен";
     count.textContent=label+" · "+(query || filters.tags.length ? shown+" из " : "")+total+(indexing ? " · Поиск по вариантам…" : skipped ? " · Не проверено наборов: "+skipped : "");
   }
   function faDownloader(parent) {
@@ -910,6 +969,17 @@ function openAtlas() {
     heading.className="cp-map-heading";
     node("h3",pack.title,heading);
     status.textContent = "Чтение сцен…";
+    if(pack.vista) {
+      const query=czeQuery(pack,search.value.trim());
+      return showVista({dialog,main,heading,status,row:pack,showAll:filters.showAll,node,button,route,
+        active:()=>ticket===epoch,read:readVista,probe:probeVista,releaseVideos,refreshCanvas,
+        matchPoint:p=>p.targets.some(j=>j.pack.facets.some(f=>matches({...f,text:j.title.toLowerCase()+" "+f.text},filters.tags,query))),
+        lock(value) {
+          importing=forget.disabled=refresh.disabled=connectFolder.disabled=localButton.disabled=value;
+          tabs.inert=sections.inert=value;
+          syncSelection();
+        }});
+    }
     if(pack.missing) {
       filters.catalogPage(main,pack,search.value.trim());
       status.textContent="";
@@ -1098,5 +1168,6 @@ Hooks.on("renderSceneDirectory",(_app,html)=>{
   b.className = "cp-open";
   target.prepend(b);
 });
+const refreshCanvas=vistaNavigation({catalog:vistaCatalog,node,button});
 Hooks.once("init",registerFixPaths);
 Hooks.once("ready",()=>{ game.modules.get(ID).api = {open:openAtlas}; });

@@ -8,7 +8,7 @@ export const snowyYears=new Map([
   ["snowysmaps-year-3","Год 3"]
 ]);
 
-const locations=["Czepeku/Maps","Czepeku/Scenes","FA/fa_battlemaps/Maps","FA/fa-battlemaps/images",
+const locations=["Czepeku/Maps","Czepeku/Scenes","Czepeku/Vista","FA/fa_battlemaps/Maps","FA/fa-battlemaps/images",
   ...Array.from(snowyYears.keys(),year=>"Snowy/"+year+"/maps")];
 
 // Only user collections move. In particular FA/index.json, FA/catalog/ and
