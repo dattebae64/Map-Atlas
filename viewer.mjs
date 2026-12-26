@@ -40,7 +40,7 @@ export function enableViewer(dialog, box, media, video) {
     drag=null; scale=1; x=y=0;
     label();
     main().scrollTop=scrollTop;
-    origin.focus({preventScroll:true});
+    (origin.isConnected ? origin : toggle).focus({preventScroll:true});
   }
   function cancel(event) { event.preventDefault(); close(); }
   function open() {
@@ -61,13 +61,23 @@ export function enableViewer(dialog, box, media, video) {
   }
   label();
   toggle.onclick=()=>active ? close() : open();
-  if(!video) {
-    media.tabIndex=0;
-    media.draggable=false;
-    media.setAttribute("role","button");
-    media.setAttribute("aria-label","Увеличить: "+media.alt);
-    media.onclick=open;
+  function setMedia(next,isVideo) {
+    media=next;
+    video=isVideo;
+    if(!video) {
+      media.tabIndex=0;
+      media.draggable=false;
+      media.setAttribute("role","button");
+      media.setAttribute("aria-label","Увеличить: "+media.alt);
+      media.onclick=open;
+    }
+    if(active) {
+      drag=null;
+      paint();
+      if(!box.contains(document.activeElement)) toggle.focus({preventScroll:true});
+    }
   }
+  if(media) setMedia(media,video);
   box.onkeydown=event=>{
     if(active && event.key==="Escape") {event.preventDefault(); event.stopPropagation(); close();}
     else if(!active && event.target===media && !video && ["Enter"," "].includes(event.key)) { event.preventDefault(); open(); }
@@ -91,5 +101,5 @@ export function enableViewer(dialog, box, media, video) {
     x=event.clientX-drag.dx; y=event.clientY-drag.dy; paint();
   };
   box.onlostpointercapture=()=>{drag=null;};
-  return close;
+  return {close,setMedia};
 }

@@ -8,17 +8,17 @@ export function faAsset(value) {
     return leader+faRoot+"/"+(prefix==="fa_battlemaps/" ? "fa_battlemaps/" : "fa-battlemaps/");
   });
 }
-function moveAssets(value) {
-  if (Array.isArray(value)) return value.map(moveAssets);
+function moveAssets(value,resolve) {
+  if (Array.isArray(value)) return value.map(item=>moveAssets(item,resolve));
   if (value && typeof value==="object") {
-    for (const key of Object.keys(value)) value[key]=moveAssets(value[key]);
+    for (const key of Object.keys(value)) value[key]=moveAssets(value[key],resolve);
     return value;
   }
-  return faAsset(value);
+  return typeof value==="string" ? resolve(value) : value;
 }
-export function prepareFaScene(raw,sourceId) {
+export function prepareFaScene(raw,sourceId,resolve=faAsset) {
   if(raw._id!==sourceId) throw Error("ID сцены FA отличается от записи каталога.");
-  const data=moveAssets(structuredClone(raw));
+  const data=moveAssets(structuredClone(raw),resolve);
   for (const key of ["_id","_stats","folder","ownership","permission","sort","thumb"]) delete data[key];
   normalizeWalls(data.walls);
   data.navigation=false;

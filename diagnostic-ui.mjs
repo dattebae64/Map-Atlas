@@ -8,6 +8,8 @@ function element(parent,tag,text) {
 }
 
 const messages={
+  fa_fallback:"Компендиум FA недоступен, использован встроенный каталог",
+  fa_layer_missing:"В мире отсутствует слой FA",fa_layer_path:"Можно исправить путь слоя FA",
   background_only:"Нет однозначной основы, доступен импорт фона",base_unchecked:"Для выбора основы нужна глубокая проверка",
   decode_unverified:"Не удалось открыть файл и проверить доступ",empty_file:"Файл пуст",unexpected_html:"Сервер вернул HTML",
   mask_unverified:"Не удалось проверить маску аудио",mask_no_matches:"Нет совпадений для маски аудио",

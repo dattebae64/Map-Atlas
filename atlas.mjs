@@ -1,5 +1,8 @@
+import {variantGallery} from "./gallery.mjs";
+import {tagLibrary,matches,czeQuery} from "./czepeku.mjs";
+import {tagControls} from "./cze-ui.mjs";
 import {diagnosticDialog} from "./diagnostic-ui.mjs";
-import {label} from "./diagnostic-media.mjs";
+import {label,mediaProbe} from "./diagnostic-media.mjs";
 import {faTargets,linkFaScene,repairFaScene,resumeFaLinks} from "./fa-links.mjs";
 import {snowyMedia} from "./snowy-media.mjs";
 import {reconcileMedia} from "./media-paths.mjs";
@@ -9,7 +12,8 @@ import {ID, bg, originalLevel, matchImport, titleOf, mediaFile, videoFile, unpac
 import {indexDirectory,forgetFolder,rememberFolder,rememberedFolder} from "./folder.mjs";
 import {readLevelScenes} from "./leveldb.mjs";
 
-import {faRoot,faAsset,prepareFaScene} from "./fa.mjs";
+import {faRoot} from "./fa.mjs";
+import {faModule,faCatalog,faDownloadPath,faReader,faLayers,faLayerRepairs,inspectFaLayers,nativeImport} from "./fa-library.mjs";
 import {authors,discoverLibrary,relocate,snowySections,snowyYears} from "./catalog.mjs";
 
 const browse = path => foundry.applications.apps.FilePicker.browse("data", path);
@@ -164,11 +168,30 @@ function openAtlas() {
   search.type = "search";
   search.placeholder = "Поиск карт и вариантов";
   search.setAttribute("aria-label","Поиск карт и вариантов");
+  const filters=tagControls({dialog,aside,node,button,changed(){
+    startSearch();
+    if(selected && visible(selected)) return load(selected);
+    epoch++;
+    selected=null;
+    clearPreview();
+    main.replaceChildren();
+    syncSelection();
+    filters.home(main);
+    status.textContent="";
+  }});
   const count=node("div","",aside);
   count.className="cp-count";
   count.setAttribute("aria-live","polite");
   const list = node("nav","",aside);
   const main = node("main","",content);
+  let gallery,layerCheck;
+  function clearPreview() {
+    layerCheck?.abort();
+    layerCheck=null;
+    gallery?.dispose();
+    gallery=null;
+    releaseVideos(main);
+  }
   const status = node("footer","",dialog);
   status.setAttribute("role","status");
   let packs = [], selected, localFiles, epoch = 0;
@@ -178,13 +201,14 @@ function openAtlas() {
     stopSearch();
     filterList();
     const modules={};
-    for(const id of ["monks-active-tiles","tagger"]) {
+    for(const id of ["monks-active-tiles","tagger",faModule]) {
       const mod=game.modules.get(id);
       modules[id]=mod?.active ? mod.version : null;
     }
     diagnosticDialog(dialog,{
-      onClose:()=>{if(dialog.open && search.value.trim()) startSearch();},
-      packs:[...packs],scanErrors,
+      onClose:()=>{if(dialog.open && (search.value.trim() || filters.tags.length)) startSearch();},
+      packs:packs.filter(p=>!p.missing),scanErrors,
+      readFa,faDirectory:author.name==="FA" ? faDownloadPath(game) : undefined,
       info:{atlas:game.modules.get(ID).version,foundry:game.version,system:game.system?.id,
         author:author.name,section:author.name==="FA" ? null : category,modules},
       world:game.scenes.contents ?? game.scenes,Scene:CONFIG.Scene.documentClass,
@@ -195,7 +219,7 @@ function openAtlas() {
   let ignoreNextClose=false;
   dialog.addEventListener("close",()=>{
     if(ignoreNextClose) { ignoreNextClose=false; return; }
-    stopSearch(); epoch++; releaseVideos(dialog); dialog.remove();
+    stopSearch(); epoch++; clearPreview(); dialog.remove();
   });
   dialog.addEventListener("cancel",event=>{if(importing) event.preventDefault();});
   dialog.showModal();
@@ -221,7 +245,7 @@ function openAtlas() {
   function startSearch() {
     stopSearch();
     const query=search.value.trim();
-    const pending=query ? packs.filter(pack=>!pack.fa && !pack.snowyModule && !pack.scene && !variantNames.has(pack)) : [];
+    const pending=query || filters.tags.length ? packs.filter(pack=>!pack.missing && (!filters.library || filters.inScope(pack)) && !pack.fa && !pack.snowyModule && !pack.scene && !variantNames.has(pack)) : [];
     if(pending.length) {
       indexing=true;
       const generation=searchGeneration;
@@ -233,7 +257,7 @@ function openAtlas() {
           try {
             const {options}=await readOnce(pack);
             if(generation!==searchGeneration) return;
-            variantNames.set(pack,options.map(v=>v.name.toLowerCase()));
+            indexOptions(pack,options);
           } catch {
             if(generation!==searchGeneration) return;
             skipped++;
@@ -244,6 +268,11 @@ function openAtlas() {
       },200);
     }
     filterList();
+  }
+  function indexOptions(pack,options) {
+    variantNames.set(pack,options.map(v=>v.name.toLowerCase()));
+    if(filters.library) pack.facets=filters.library.details(pack,options);
+    else pack.facets=options.map(v=>({name:v.name,text:v.name.toLowerCase(),tags:[]}));
   }
   search.oninput = startSearch;
   async function openFoundryFolder() {
@@ -286,6 +315,7 @@ function openAtlas() {
       status.textContent="Не удалось открыть папку Map Atlas: "+e.message;
     }
   }
+  let readFa,czeIndex;
   let resolveSnowyMedia=snowyMedia(libraryList);
   const pendingNames=items=>{
     const ids=new Set(items.flatMap(item=>item.paths.map(path=>path.split(".")[1])));
@@ -294,13 +324,15 @@ function openAtlas() {
   async function scan(files,force=false) {
     if(importing) return;
     stopSearch();
-    releaseVideos(main);
+    clearPreview();
     const ticket = ++epoch;
     check.disabled=true;
     scanErrors=[];
     forget.disabled=refresh.disabled = connectFolder.disabled = localButton.disabled = true;
     const fa=author.name==="FA";
     sections.hidden=connectFolder.hidden=localButton.hidden=fa;
+    if(author.name!=="Czepeku") filters.init(null);
+    aside.inert=true;
     const refocus=sections.contains(document.activeElement);
     sections.inert=true;
     main.replaceChildren(); list.replaceChildren();
@@ -344,8 +376,16 @@ function openAtlas() {
       let entry=catalogs.get(key);
       if(!entry) {
         if(fa) {
-          const data=await (await responseFor(faRoot+"/index.json")).json();
-          entry={packs:data.map(row=>({...row,title:row.name,root:faRoot+"/catalog/"+row.id+".json",fa:true})),errors:[]};
+          let data=[];
+          try { data=await (await responseFor(faRoot+"/index.json")).json(); }
+          catch(e) {
+            if(!game.modules.get(faModule)?.active) throw e;
+            sectionErrors.push("FA/index.json — встроенный каталог недоступен.");
+          }
+          entry=await faCatalog(game,data);
+          if(ticket!==epoch) return;
+          readFa=faReader({browse,downloadPath:faDownloadPath(game),
+            json:async(path,signal)=>(await responseFor(path,signal)).json()});
         } else if(author.name==="Snowy" && [...snowyYears.values()].includes(category)) {
           const [id]=[...snowyYears].find(([,year])=>year===category);
           const catalog="modules/"+ID+"/scene-data/Snowy/"+id;
@@ -374,24 +414,44 @@ function openAtlas() {
           }
           for(const pack of entry.packs) if(pack.manifest) pack.title=titleOf(pack.manifest);
           entry.packs.sort((a,b)=>a.title.localeCompare(b.title));
+          if(author.name==="Czepeku" && ticket===epoch) {
+            try { czeIndex??=await (await responseFor("modules/"+ID+"/scene-data/czepeku-tags.json")).json(); }
+            catch { warning+=" · Справочник Czepeku недоступен. Теги подобраны по названиям."; }
+            if(ticket!==epoch) return;
+            entry.library=tagLibrary(czeIndex,category,entry.packs);
+            entry.packs=entry.library.packs;
+          }
         }
         if(ticket!==epoch) return;
         if(!entry.errors.length) catalogs.set(key,entry);
       }
       if(ticket!==epoch) return;
       packs=entry.packs;
+      filters.init(entry.library,category);
       const errors=[...sectionErrors,...entry.errors];
       scanErrors=errors.map(error=>({code:"folder_unavailable",folder:label(error.split(" — ")[0])}));
       drawList();
       status.textContent=(errors.length ? "Пропущено папок: "+errors.length+" · "+errors[0] : "")+warning;
-      node("p",packs.length ? "Выбери карту в списке." : fa ? "Каталог FA пуст." : "Добавь набор в map-atlas/"+author.name+"/"+category+" и нажми «Обновить».",main);
+      search.placeholder=entry.library ? "Поиск карт, вариантов и тегов" : "Поиск карт и вариантов";
+      if(entry.library) filters.home(main);
+      else if(fa) {
+        node("h4","Forgotten Adventures",main);
+        const installed=packs.filter(p=>p.compendium).length;
+        node("p",installed ? "Из FA Battlemaps доступны записи "+installed+" сцен. Для предпросмотра нужны файлы карт." :
+          "Чтобы подключить карты автоматически, включи FA Battlemaps в мире и нажми «Обновить».",main);
+        node("p","Выбери карту в списке. Встроенный каталог и файлы из папки Atlas остаются доступны.",main);
+        faDownloader(main);
+      }
+      else node("p",packs.length ? "Выбери карту в списке." : "Добавь набор в map-atlas/"+author.name+"/"+category+" и нажми «Обновить».",main);
       if(Array.isArray(files) && !errors.length) status.textContent="Папка подключена"+warning;
     } catch(e) {
       if(ticket!==epoch) return;
+      filters.init(null);
       scanErrors=[{code:"catalog_unavailable",status:e.status}];
       count.textContent="Каталог недоступен"; packs = []; status.textContent = "Ошибка сканирования: "+e.message+(fa ? "" : " · На компьютере хоста можно выбрать папку map-atlas вручную.");
     } finally {
       if(ticket===epoch) {
+        aside.inert=false;
         forget.hidden=fa || !localFiles;
         connectFolder.textContent=localFiles ? "Переподключить папку" : "Подключить папку с ПК";
         check.disabled=false;
@@ -452,6 +512,7 @@ function openAtlas() {
   }
   function syncSelection() {
     check.disabled=importing;
+    aside.inert=importing;
     for (const b of list.children) {
       b.setAttribute("aria-pressed",String(b.dataset.root === (selected?.sourceId ? selected.root+"#"+selected.sourceId : selected?.root)));
       b.disabled = importing;
@@ -462,51 +523,148 @@ function openAtlas() {
     for (const pack of packs) {
       const row=button(pack.title,list,()=>load(pack));
       row.dataset.root=pack.sourceId ? pack.root+"#"+pack.sourceId : pack.root;
-      row.dataset.search=pack.title.toLowerCase();
-      row.title=pack.title;
+      if(pack.compendium) {
+        row.className="cp-fa-module";
+        row.setAttribute("aria-label",pack.title);
+      }
+      if(pack.missing) {
+        row.className="cp-unowned";
+        row.setAttribute("aria-label",pack.title+" · Нет локально");
+      }
+      row.title=pack.title+(pack.missing ? " · Нет локально" : pack.compendium ? " · FA Battlemaps" : "");
     }
     syncSelection();
     startSearch();
   }
+  function visible(pack,query=search.value.trim().toLowerCase()) {
+    if(filters.library) {
+      const rest=czeQuery(pack,query);
+      return filters.inScope(pack) && pack.facets.some(v=>matches(v,filters.tags,rest));
+    }
+    return pack.title.toLowerCase().includes(query) || variantNames.get(pack)?.some(name=>name.includes(query));
+  }
   function filterList() {
     const query=search.value.trim().toLowerCase();
-    let shown=0;
+    let shown=0,total=0;
     for(const [i,row] of Array.from(list.children).entries()) {
-      row.hidden=!row.dataset.search.includes(query) && !variantNames.get(packs[i])?.some(name=>name.includes(query));
+      if(!filters.library || filters.inScope(packs[i])) total++;
+      row.hidden=!visible(packs[i],query);
       if(!row.hidden) shown++;
     }
     const label=author.name!=="Czepeku" || category==="Maps" ? "Карт" : "Сцен";
-    count.textContent=label+" · "+(query ? shown+" из " : "")+packs.length+(indexing ? " · Поиск по вариантам…" : skipped ? " · Не проверено наборов: "+skipped : "");
+    count.textContent=label+" · "+(query || filters.tags.length ? shown+" из " : "")+total+(indexing ? " · Поиск по вариантам…" : skipped ? " · Не проверено наборов: "+skipped : "");
   }
-  function showFa(pack,ticket,heading) {
+  function faDownloader(parent) {
+    const menu=game.settings?.menus?.get(faModule+".show-asset-downloader");
+    if(!game.modules.get(faModule)?.active || !menu?.type) return;
+    button("Открыть загрузчик FA Battlemaps",parent,async()=>{
+      if(importing || !game.user.isGM) return;
+      try {
+        await new menu.type().render({force:true});
+        dialog.close();
+      } catch(e) {status.textContent="Не удалось открыть FA Battlemaps · "+e.message;}
+    });
+  }
+  async function showFa(pack,ticket,heading) {
+    let source;
+    try { source=await readFa(pack); }
+    catch(e) {
+      if(ticket===epoch) status.textContent="Не удалось прочитать сцену FA: "+e.message;
+      return;
+    }
+    if(ticket!==epoch) return;
+    const {raw,data:template,live}=source;
+    node("p",live ? "FA Battlemaps · установленный модуль" : source.fallback ?
+      "Сцена модуля недоступна · использована встроенная копия" : "Встроенный каталог FA",main);
     const box=node("div","",main);
     const preview=node("img","",box);
     preview.className="cp-preview"; preview.alt=pack.title;
-    const closeViewer=enableViewer(dialog,box,preview,false);
+    const {close:closeViewer}=enableViewer(dialog,box,preview,false);
     const hint=node("p","",main);
+    const unavailable=node("p","",main);
     preview.onerror=()=>{
       if(ticket!==epoch) return;
       closeViewer();
       box.hidden=true;
-      hint.textContent="Изображение недоступно: "+faAsset(pack.preview)+". Добавь исходную библиотеку FA или импортируй настройки сцены отдельно.";
+      unavailable.textContent="Изображение недоступно: "+(source.preview || "нет фона")+". Скачай ресурсы карты в FA Battlemaps и нажми «Обновить».";
       if(!existing()) action.title="Импортировать настройки сцены без изображения";
     };
-    node("p","Уровни: "+pack.levels+" · Тайлы: "+pack.tiles+" · Стены: "+pack.walls+" · Свет: "+pack.lights,main);
+    node("p","Уровни: "+template.levels.length+" · Тайлы: "+(template.tiles?.length??0)+" · Стены: "+(template.walls?.length??0)+" · Свет: "+(template.lights?.length??0),main);
+    const layers=faLayers(template);
+    const absent=layers.filter(l=>source.missing.has(l.src));
+    if(layers.length) {
+      const trees=layers.filter(l=>l.tile);
+      node("p","Передний план: "+(layers.length-trees.length)+" · Тайлы деревьев: "+trees.length+
+        (absent.length ? " · Не найдены файлы: "+[...new Set(absent.map(l=>label(l.src)))].join(", ") :
+          " · В превью виден только фон. На холсте проверь видимость верхних слоёв и перекрытие токенами."),main);
+    }
+    if(source.missing.size) node("p","В списках файлов не найдено ресурсов: "+source.missing.size+". Для проверки запусти диагностику вкладки.",main);
     const missing=["monks-active-tiles","tagger"].filter(id=>!game.modules.get(id)?.active);
     if(missing.length) node("p","Для авторских автоматизаций включи: "+missing.join(", "),main);
     const existing=()=>game.scenes.find(s=>s.flags?.[ID]?.author==="FA" && s.flags[ID].sourceId===pack.id);
     const world=()=>game.scenes.contents ?? game.scenes;
     const action=button("Импорт",heading,()=>apply(false));
     const repair=button("Проверить связи",heading,()=>apply(true));
+    const native=()=>nativeImport(world(),pack.id);
+    if(layers.length) {
+      const report=node("p","",main);
+      report.setAttribute("role","status");
+      const inspect=button("Проверить кроны и передний план",main,async()=>{
+        if(importing || layerCheck) return;
+        const controller=layerCheck=new AbortController();
+        inspect.disabled=true;
+        report.textContent="Проверяю изображения слоёв…";
+        try {
+          const targets=faTargets(world());
+          if(targets.get(pack.id)===null) throw Error("Несколько импортов в мире. Выбери одну копию для проверки.");
+          const doc=targets.get(pack.id) ?? native();
+          const probe=mediaProbe({deep:true,browse,route,signal:controller.signal,faDirectory:faDownloadPath(game)});
+          const r=await inspectFaLayers(template,doc?.toObject()??template,probe);
+          if(controller.signal.aborted) return;
+          const lines=[doc ? "Сцена мира" : "Перед импортом","Открыто файлов "+(r.checked-r.failed.size)+" из "+r.checked];
+          if(r.absent) lines.push("Слоёв без изображения или удалённых "+r.absent);
+          if(r.hidden) lines.push("Скрытых или полностью прозрачных тайлов "+r.hidden);
+          if(r.occlusion) lines.push("У "+r.occlusion+" тайлов меняется прозрачность при перекрытии. Проверь вид без выбранного токена.");
+          for(const [src,error] of r.failed) lines.push(label(src)+" ("+error+")");
+          if(!r.failed.size && !r.absent) lines.push("Файлы читаются. Проверь активный уровень и показ верхних слоёв на холсте.");
+          report.textContent=lines.join(" · ");
+        } catch(e) {
+          if(!controller.signal.aborted) report.textContent=e.message;
+        } finally {
+          if(controller===layerCheck) layerCheck=null;
+          inspect.disabled=false;
+        }
+      });
+      inspect.title="Открыть изображения слоёв по одному без изменения сцены";
+    }
+    const fix=button("Исправить пути к кронам и переднему плану",main,async()=>{
+      if(importing) return;
+      const doc=faTargets(world()).get(pack.id);
+      if(!doc) return;
+      const patches=faLayerRepairs(doc.toObject(),source);
+      if(!patches.tiles.length && !patches.levels.length) return;
+      importing=true;
+      refresh.disabled=repair.disabled=fix.disabled=true;
+      syncSelection();
+      try {
+        if(patches.levels.length) await doc.updateEmbeddedDocuments("Level",patches.levels);
+        if(patches.tiles.length) await doc.updateEmbeddedDocuments("Tile",patches.tiles);
+        status.textContent="Обновлены пути FA · Тайлы: "+patches.tiles.length+" · Уровни: "+patches.levels.length;
+      } catch(e) {status.textContent="Ошибка обновления FA: "+e.message;}
+      finally {
+        importing=refresh.disabled=repair.disabled=fix.disabled=false;
+        syncSelection();
+        updateButton();
+      }
+    });
     async function apply(repairing) {
-      if(importing || !!existing()!==repairing) return;
+      if(importing || !!existing()!==repairing || (!repairing && native())) return;
       importing=true;
       refresh.disabled=action.disabled=repair.disabled=true;
       syncSelection();
       let created;
       try {
-        const raw=await (await responseFor(pack.root)).json();
-        const data=prepareFaScene(raw,pack.id);
+        const data=structuredClone(template);
         const targets=faTargets(world());
         let result;
         if(repairing) {
@@ -554,14 +712,20 @@ function openAtlas() {
     }
     action.className="cp-primary";
     function updateButton() {
-      action.disabled=!!existing();
-      repair.hidden=!action.disabled;
+      const doc=faTargets(world()).get(pack.id);
+      const patches=doc && faLayerRepairs(doc.toObject(),source);
+      fix.hidden=!patches || (!patches.tiles.length && !patches.levels.length);
+      action.disabled=!!existing() || !!native();
+      repair.hidden=!existing();
+      if(native() && !existing()) hint.textContent="Уже импортирована через FA Battlemaps.";
       const pending=existing()?.flags?.[ID]?.pending;
       if(pending?.length) hint.textContent="Ожидаются связанные сцены: "+pendingNames(pending);
       if(action.disabled) action.title="Уже в сценах мира";
     }
     updateButton();
-    preview.src=route(faAsset(pack.preview));
+    faDownloader(main);
+    if(source.preview) preview.src=route(source.preview);
+    else preview.onerror();
     status.textContent="";
   }
   async function readVariants(pack,annual=false,diagnostic=false) {
@@ -726,7 +890,7 @@ function openAtlas() {
   }
   async function load(pack) {
     if(importing) return;
-    releaseVideos(main);
+    clearPreview();
     selected = pack;
     const ticket = ++epoch;
     syncSelection(); main.replaceChildren();
@@ -735,6 +899,11 @@ function openAtlas() {
     heading.className="cp-map-heading";
     node("h3",pack.title,heading);
     status.textContent = "Чтение сцен…";
+    if(pack.missing) {
+      filters.catalogPage(main,pack,search.value.trim());
+      status.textContent="";
+      return;
+    }
     if(pack.snowyModule) {
       const content=node("div","",main);
       const controls=node("div","",main);
@@ -770,7 +939,7 @@ function openAtlas() {
       showSnowy(pack,heading);
       return;
     }
-    if(pack.fa) { showFa(pack,ticket,heading); return; }
+    if(pack.fa) return showFa(pack,ticket,heading);
     try {
       let item=recent.get(pack);
       if(!item) item=await readOnce(pack);
@@ -778,12 +947,17 @@ function openAtlas() {
       recent.delete(pack); recent.set(pack,item);
       if(recent.size>3) recent.delete(recent.keys().next().value);
       const {options,originalRoot,warnings}=item;
+      indexOptions(pack,options);
+      filterList();
       if(warnings.length) node("p","Предупреждение: "+warnings.join(" · "),main);
-      const mediaBox = node("div","",main);
+      const tags=node("div","",main);
+      const frame=node("div","",main);
+      const viewer=enableViewer(dialog,frame);
       let preview;
-      const info = node("p","",main);
       const controls = node("div","",main);
-      controls.className = "cp-variants";
+      controls.className = "cp-gallery";
+      const info = node("p","",main);
+      info.className="cp-info";
       const importedScene = v => matchImport(game.scenes.contents ?? game.scenes,v,options,pack,originalRoot);
       const baseLabel=node("label","Основа для импорта ",main);
       const baseSelect=node("select","",baseLabel);
@@ -791,7 +965,7 @@ function openAtlas() {
       function describe() {
         const base=candidates[baseSelect.selectedIndex-1];
         const source=base ?? current.scene;
-        info.textContent=current.name+" · Стены: "+(source.walls?.length ?? 0)+" · Источники света: "+(source.lights?.length ?? 0);
+        info.textContent=(current.imageOnly && !base ? "Фон" : "Сцена")+" · Стены "+(source.walls?.length ?? 0)+" · Свет "+(source.lights?.length ?? 0);
         if(base) info.textContent+=" · Проверьте соответствие планировки перед импортом.";
         else if(current.bases) info.textContent+=" · Только фон, без переноса настроек.";
       }
@@ -804,7 +978,7 @@ function openAtlas() {
         const selected=withBase(v,candidates[baseSelect.selectedIndex-1]);
         baseSelect.disabled=true;
         importing = true; repairButton.disabled = importButton.disabled = refresh.disabled = connectFolder.disabled = localButton.disabled = true;
-        controls.inert = true; syncSelection();
+        tags.inert = controls.inert = true; syncSelection();
         try {
           let probe;
           if(videoFile.test(v.path)) probe=await videoFrame(preview,v.path);
@@ -819,7 +993,7 @@ function openAtlas() {
           if (existing) {
             if(existing.conflict) throw Error("Неоднозначная связь со сценой мира.");
             await repairImport(existing,v,thumb,mediaSize(probe),pack,relocate);
-            status.textContent = "Фон и миниатюра проверены: "+existing.name;
+            status.textContent = "Фон и миниатюра проверены: "+existing.scene.name;
             ui.notifications.info(status.textContent);
             return;
           }
@@ -830,18 +1004,19 @@ function openAtlas() {
           ui.notifications.info("Сцена импортирована: "+doc.name);
           status.textContent = "Импортирована: "+doc.name;
         } catch(e) {status.textContent = "Ошибка импорта: "+e.message; console.error(ID,e);}
-        finally { importing = false; baseSelect.disabled = refresh.disabled = connectFolder.disabled = localButton.disabled = false; controls.inert = false; syncSelection(); choose(v,true); }
+        finally { importing = false; baseSelect.disabled = refresh.disabled = connectFolder.disabled = localButton.disabled = false; tags.inert = controls.inert = false; syncSelection(); choose(v,true); }
       }
       importButton.className="cp-primary";
       function choose(v,keepStatus=false) {
+        if(importing || ticket!==epoch) return;
         if(current!==v) {
           if(current && videoFile.test(current.path)) {
             preview.pause(); preview.removeAttribute("src"); preview.load();
           }
-          mediaBox.replaceChildren();
+          preview?.remove();
           const video=videoFile.test(v.path);
-          const frame=node("div","",mediaBox);
           preview=node(video ? "video" : "img","",frame);
+          frame.prepend(preview);
           preview.className="cp-preview";
           if(video) {
             preview.controls=true;
@@ -852,8 +1027,12 @@ function openAtlas() {
             preview.preload="auto";
             preview.setAttribute("aria-label",v.name);
           } else preview.alt=v.name;
-          enableViewer(dialog,frame,preview,video);
+          viewer.setMedia(preview,video);
           current=v;
+          const media=preview;
+          media.onerror=()=>{
+            if(ticket===epoch && media===preview) status.textContent="Не удалось открыть вариант · "+label(v.path);
+          };
           candidates=[];
           baseSelect.replaceChildren();
           baseLabel.hidden=true;
@@ -878,7 +1057,8 @@ function openAtlas() {
           preview.src=route(v.path);
         }
         describe();
-        for (const [i,b] of [...controls.children].entries()) b.setAttribute("aria-pressed",String(v===options[i]));
+        gallery.select(v,preview);
+        filters.renderTags(tags,pack.facets[options.indexOf(v)].tags);
         const existing = importedScene(v);
         baseLabel.hidden=!!existing || !candidates.length;
         importButton.disabled = !!existing || (!!v.bases && !baseSelect.options.length);
@@ -886,12 +1066,12 @@ function openAtlas() {
         repairButton.hidden = !existing;
         repairButton.disabled = !existing || !!existing.conflict;
         if(existing?.conflict) info.textContent+=" · Найдено неоднозначное совпадение. Проверь варианты и сцены мира.";
-        if (!keepStatus) status.textContent = "Вариантов: "+options.length;
+        if (!keepStatus) status.textContent = "Вариантов "+options.length+(options.length>1 ? " · Листай стрелками ← → и в увеличенном виде" : "");
       }
-      for (const v of options) button(v.name,controls,()=>choose(v));
-      variantNames.set(pack,options.map(v=>v.name.toLowerCase()));
-      const query=search.value.trim().toLowerCase();
-      choose(options.find(v=>query && v.name.toLowerCase().includes(query)) ?? options[0]);
+      gallery=variantGallery({frame,controls,options,facets:pack.facets,tags:filters.tags,choose,node,button,route,locked:()=>importing});
+      const query=filters.library ? czeQuery(pack,search.value.trim()) : search.value.trim();
+      const match=pack.facets.findIndex(v=>matches(v,filters.tags,query));
+      choose(options[match] ?? options[pack.facets.findIndex(v=>matches(v,filters.tags))] ?? options[0]);
     } catch(e) {
       if(ticket !== epoch) return;
       status.textContent = "Не удалось открыть набор: "+e.message;

@@ -1,5 +1,6 @@
 import {ID,bg,baseChoices,withBase,sceneData,matchImport,originalLevel} from "./data.mjs";
 import {prepareFaScene,faAsset} from "./fa.mjs";
+import {faLayers,faLayerRepairs,nativeImport} from "./fa-library.mjs";
 import {faTargets,linkFaScene} from "./fa-links.mjs";
 import {bounded,label,mediaReferences,mediaProbe} from "./diagnostic-media.mjs";
 
@@ -123,14 +124,29 @@ export async function diagnose(ctx) {
       for(const warning of warnings) issue("warning",warning.startsWith("LevelDB:")?"incomplete_leveldb":"directory_unavailable");
       let data,primary,existing;
       if(pack.fa) {
-        const raw=await bounded(s=>ctx.json(pack.root,s),signal);
+        const source=ctx.readFa && await bounded(s=>ctx.readFa(pack,s),signal);
+        const raw=source?.raw ?? await bounded(s=>ctx.json(pack.root,s),signal);
         if(raw._id!==pack.id) throw Error("ID");
-        data=prepareFaScene(raw,pack.id);
+        data=source?.data ?? prepareFaScene(raw,pack.id);
+        row.faSource=source?.live ? "module" : "atlas";
+        if(source?.fallback) issue("warning","fa_fallback");
+        const layers=faLayers(data);
+        row.faLayers=layers.map(({field,id,src,tile})=>({field,id:shortId(id),file:label(src),
+          hidden:tile?.hidden,alpha:tile?.alpha,occlusion:tile?.occlusion?.modes,elevation:tile?.elevation}));
         existing=targets.get(pack.id);
         if(existing===null) issue("warning","duplicate_import");
         if(existing?.flags?.[ID]?.pending?.length) issue("warning","pending_world_links");
         if(existing?.toObject) {
-          const repair=linkFaScene(existing.toObject(),targets,raw);
+          const current=existing.toObject();
+          if(source) {
+            const patches=faLayerRepairs(current,source);
+            if(patches.tiles.length || patches.levels.length) issue("warning","fa_layer_path");
+            for(const {field,id} of layers) {
+              const rows=field==="foreground" ? current.levels : current.tiles;
+              if(!rows?.find(o=>o._id===id)?.[field]?.src) issue("warning","fa_layer_missing",{field,id:shortId(id)});
+            }
+          }
+          const repair=linkFaScene(current,targets,raw);
           if(repair.tiles.length || repair.walls.length || repair.regions.length) issue("warning","world_links_outdated");
         }
         data._id=existing?._id ?? pack.id;
@@ -140,9 +156,10 @@ export async function diagnose(ctx) {
           count:links.pending.length,sourceIds:[...new Set(links.pending.flatMap(item=>item.paths.map(p=>shortId(p.split(".")[1]))))]
         });
         for(const key of ["levels","walls","tiles","lights"]) {
-          if(pack[key]!==undefined && pack[key]!==data[key]?.length) issue("warning","index_mismatch",{field:key});
+          if(!source?.live && pack[key]!==undefined && pack[key]!==data[key]?.length) issue("warning","index_mismatch",{field:key});
         }
-        primary=faAsset(pack.preview);
+        primary=source ? source.preview : faAsset(pack.preview);
+        existing??=nativeImport(world,pack.id);
       } else {
         let v=variant;
         if(pack.snowyModule) {

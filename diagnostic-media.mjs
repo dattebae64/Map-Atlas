@@ -26,9 +26,10 @@ export function label(value) {
   if(/^(?:blob:|data:|https?:|file:)/i.test(value)) return "[external]";
   return String(value??"").split(/[?#]/)[0].split(/[\\/]/).at(-1).replace(/[\x00-\x1f]/g," ").slice(0,160);
 }
-function localPath(value) {
+function localPath(value,faDirectory) {
   const path=value.replace(/^\/(?!\/)/,"").split(/[?#]/)[0];
-  if(!/^(?:modules|systems|icons|sounds|canvas|assets|worlds)\//.test(path)) return null;
+  const fa=faDirectory && (pathKey(path).startsWith(pathKey(faDirectory)+"/") || path.startsWith("fa_battlemaps/"));
+  if(!fa && !/^(?:modules|systems|icons|sounds|canvas|assets|worlds)\//.test(path)) return null;
   if(path.split("/").some(part=>/^(\.{1,2})$|[\\/:\x00-\x1f]/.test(decodeName(part)))) return null;
   return path;
 }
@@ -74,7 +75,7 @@ async function decode(url,path,signal) {
   }
 }
 
-export function mediaProbe({deep,browse,route,signal}) {
+export function mediaProbe({deep,browse,route,signal,faDirectory}) {
   const dirs=new Map(),results=new Map();
   async function listing(dir) {
     if(!dirs.has(dir)) {
@@ -129,7 +130,7 @@ export function mediaProbe({deep,browse,route,signal}) {
     if(!files) return {warning:"mask_unverified"};
     const matches=[];
     for(const [key,file] of files) {
-      if(localPath(file) && !file.includes("*") && key.startsWith(parts[0]) && key.endsWith(parts[1])
+      if(localPath(file,faDirectory) && !file.includes("*") && key.startsWith(parts[0]) && key.endsWith(parts[1])
           && key.slice(parts[0].length).indexOf("/")<0) matches.push(file);
     }
     if(!matches.length) return {warning:"mask_no_matches"};
@@ -142,7 +143,7 @@ export function mediaProbe({deep,browse,route,signal}) {
   }
   function probe(value) {
     signal.throwIfAborted();
-    const path=localPath(value);
+    const path=localPath(value,faDirectory);
     if(!path) return {warning:"external_media"};
     if(!results.has(path)) results.set(path,audio.test(path) && path.includes("*") ? checkMask(path) : check(path));
     return results.get(path);

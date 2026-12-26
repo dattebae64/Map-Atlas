@@ -29,7 +29,7 @@ with sync_playwright() as pw:
  paths=[json.load(open('scene-data/Snowy/snowystar-year-1-content/'+v['id']+'.json'))['levels'][0]['background']['src'].lstrip('/').replace('modules/','modules/map-atlas/Snowy/') for g in snow for v in g['variants']]
  js("""async paths=>{
  window.Hooks={on(){},once(n,f){f()}};
- window.mod={version:'1.14.0'};window.game={version:'14.test',user:{isGM:false},scenes:[],modules:{get:id=>id==='map-atlas'?mod:null}};
+ window.mod={version:'1.15.0'};window.game={version:'14.test',user:{isGM:false},scenes:[],modules:{get:id=>id==='map-atlas'?mod:null}};
  window.ui={notifications:{info(){},warn(){}}};
  window.CONFIG={Scene:{documentClass:{async create(data){
   if(window.hold) await new Promise(resolve=>window.finishImport=resolve);
@@ -109,7 +109,7 @@ with sync_playwright() as pw:
  page.locator('input[type=search]').fill('not-in-list')
  quick=diagnose()
  assert quick['summary']['scenes']==1 and quick['summary']['errors']==0, quick
- assert quick['atlas']=='1.14.0'
+ assert quick['atlas']=='1.15.0'
  deep=diagnose(deep=True)
  assert deep['scenes'][0]['mediaSize']==[100,100] and deep['summary']['ok']==1,deep
  js("ext='.png'")
@@ -153,6 +153,96 @@ with sync_playwright() as pw:
  assert mixed['summary']['errors']==0 and mixed['summary']['warnings']==2,mixed
  print('Base selection, background-only import, retry and HTTP diagnosis OK')
  print('Diagnostics: filtered list, deep decode, cancellation, JSON download OK')
+ # Test the tagged gallery with a partial collection and enough variants to scroll.
+ js("""()=>{
+ const root='modules/map-atlas/Czepeku/Maps',pack=root+'/Forest%20Pass';
+ const names=['Original_Day','Original_Night','Rain','Fog','Winter','Picnic_Day','Picnic_Night','Dark','River','Autumn'];
+ foundry.applications.apps.FilePicker.browse=async(_,p)=>({
+ dirs:p===root?[pack]:[],files:p===pack?names.map(n=>p+'/ForestPass_'+n+'.jpg'):[]});
+ }""")
+ click('Обновить')
+ click('Forest Pass')
+ page.wait_for_selector('.cp-strip button')
+ scope=page.get_by_label('Коллекция Czepeku')
+ assert page.locator('nav button:visible').count()==1
+ assert page.locator('nav button').count()==424
+ page.get_by_role('searchbox').fill('лес туман')
+ click('Forest Pass')
+ page.wait_for_selector('.cp-strip button[aria-pressed=true]:has-text("Fog")')
+ page.get_by_role('searchbox').fill('')
+ click('Теги')
+ popup=page.locator('.cp-tag-picker')
+ popup.locator('input').fill('grove')
+ popup.locator('[data-tag=forest]').click()
+ popup.locator('input').fill('снег')
+ popup.locator('[data-tag=snow]').click()
+ popup.locator('.cp-primary').click()
+ page.wait_for_selector('.cp-strip button[aria-pressed=true]:has-text("Winter")')
+ assert page.locator('.cp-strip button:visible').count()==1
+ click('По тегам')
+ assert page.locator('.cp-strip button:visible').count()==10
+ page.locator('.cp-media img').click()
+ page.keyboard.press('+')
+ page.keyboard.press('ArrowRight')
+ assert js('document.querySelector(":popover-open img").style.transform.includes("1.25")')
+ assert js('document.querySelector(":popover-open img").alt==="Original Day"')
+ page.keyboard.press('ArrowLeft')
+ page.keyboard.press('Escape')
+ assert js('!!document.querySelector("dialog[open]") && !document.querySelector(":popover-open")')
+ page.get_by_label('Найти вариант').fill('picnic')
+ click('Picnic Night')
+ click('Импорт')
+ wait(6)
+ assert js('game.scenes.at(-1).levels[0].background.src.endsWith("Picnic_Night.jpg")')
+ scope.select_option(label='Нет локально')
+ page.get_by_role('searchbox').fill('Beached Kraken')
+ row()
+ assert page.locator('main a').get_attribute('href')=='https://www.czepeku.com/fantasy/maps/beached-kraken'
+ assert not page.locator('main .cp-primary').count()
+ assert diagnose()['summary']['scenes']==10
+ tab('Scenes')
+ page.wait_for_selector('nav button')
+ assert page.locator('nav button').count()==219
+ print('Czepeku tags, catalog, zoomed navigation, variant search and gallery import OK')
+ js("""()=>{
+ const get=game.modules.get;
+ game.modules.get=id=>id==='fa-battlemaps'?{active:true,version:'1.2.37'}:get(id);
+ game.settings={get:()=> 'Custom/FA'};
+ const scene={_id:'faDemo0000000000',name:'FA Demo',initialLevel:'L',width:100,height:100,
+   levels:[{_id:'L',background:{src:'fa_battlemaps/Maps/demo.webp'},foreground:{src:'fa_battlemaps/Maps/Trees.webp'}}],
+   tiles:[{_id:'tile',texture:{src:'fa_battlemaps/Maps/tree2.webp'},alpha:1,elevation:20,occlusion:{alpha:0,modes:[1]}}]};
+ game.packs=new Map([['fa-battlemaps.maps',{getIndex:async()=>[scene],
+   getDocument:async()=>({toObject:()=>structuredClone(scene)})}]]);
+ foundry.applications.apps.FilePicker.browse=async(_,p)=>({dirs:[],
+   files:p==='Custom/FA/Maps'?['demo.webp','Trees.webp','tree2.png'].map(file=>p+'/'+file):[]});
+ }""")
+ tab('FA');click('Обновить')
+ click('FA Demo')
+ page.wait_for_selector('main img')
+ assert page.locator('main img').get_attribute('src')=='/Custom/FA/Maps/demo.webp'
+ click('Импорт')
+ wait(7)
+ assert js('game.scenes.at(-1).levels[0].foreground.src==="Custom/FA/Maps/Trees.webp"')
+ assert js('game.scenes.at(-1).tiles[0].texture.src==="Custom/FA/Maps/tree2.png"')
+ assert js('game.scenes.at(-1).tiles[0].occlusion.alpha===0')
+ assert page.locator('.cp-primary').is_disabled()
+ js("""()=>{
+ const scene=game.scenes.at(-1);
+ scene.levels[0].foreground.src='modules/map-atlas/FA/fa_battlemaps/Maps/Trees.webp';
+ scene.tiles[0].texture.src='worlds/my-game/hand-edited.webp';
+ scene.updateEmbeddedDocuments=async (type,patches)=>{
+   if(type!=='Level'||patches.length!==1||patches[0]._id!=='L') throw Error('Unexpected change');
+   scene.levels[0].foreground.src=patches[0]['foreground.src'];
+ };
+ }""")
+ click('FA Demo')
+ click('Исправить пути к кронам и переднему плану')
+ assert js('game.scenes.at(-1).levels[0].foreground.src==="Custom/FA/Maps/Trees.webp"')
+ assert js('game.scenes.at(-1).tiles[0].texture.src==="worlds/my-game/hand-edited.webp"')
+ click('Проверить кроны и передний план')
+ page.wait_for_selector('main p:text("Открыто файлов 2 из 2")')
+ assert 'меняется прозрачность' in page.locator('main p[role=status]').inner_text()
+ print('FA module index, download directory, foreground, individual tree, duplicate guard OK')
  print('GM gate, import lock, viewer Escape, tabs, search, IndexedDB cleanup OK. JS errors',errors)
  assert not errors
  b.close()
